@@ -714,7 +714,22 @@ function fetchWithRetry(op, params, biz) {
   return attempt();
 }
 
+/* 조달청 계약정보는 한 번에 7일까지만 조회됩니다 (2026.11~, 넘으면 「입력범위값 초과」 07).
+   그래서 한 구간을 7일씩 나눠 차례로 받아 합칩니다. */
 function fetchOne(key, inst, begin, end, biz, cfg) {
+  function d8(s) { return new Date(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8)); }
+  var parts = [], c = d8(begin), e = d8(end);
+  while (c <= e) { var z = new Date(c.getFullYear(), c.getMonth(), c.getDate() + 6); parts.push([ymd(c), ymd(z < e ? z : e)]); c = new Date(c.getFullYear(), c.getMonth(), c.getDate() + 7); }
+  if (parts.length <= 1) return fetchWeek(key, inst, begin, end, biz, cfg);
+  var all = [], i = 0;
+  function nx() {
+    if (STOP || i >= parts.length) return Promise.resolve(all);
+    var p = parts[i++];
+    return fetchWeek(key, inst, p[0], p[1], biz, cfg).then(function (rs) { all = all.concat(rs); return new Promise(function (r) { setTimeout(r, 200); }); }).then(nx);
+  }
+  return nx();
+}
+function fetchWeek(key, inst, begin, end, biz, cfg) {
   var rows = [], page = 1;
 
   function step() {

@@ -406,7 +406,7 @@ function call(path, params) {
     return fetch(BASE + path + '?' + q).then(function (r) { return r.text(); }).then(function (t) {
       try { return JSON.parse(t); } catch (e) { throw new Error('응답이 JSON이 아님: ' + t.slice(0, 160)); }
     }).catch(function (e) {
-      if (tries < 3 && /Failed to fetch|NetworkError|Load failed/i.test(String(e && e.message))) return new Promise(function (r) { setTimeout(r, 2500); }).then(go);
+      if (tries < 4 && /Failed to fetch|NetworkError|Load failed|JSON이 아님/i.test(String(e && e.message))) return new Promise(function (r) { setTimeout(r, 2500 * tries); }).then(go);   // 조달청 서버가 바쁠 때(503) 잠시 뒤 다시
       throw e;
     });
   }
@@ -427,6 +427,11 @@ function months(from, to) {         // 'YYYYMMDD' 둘 → 달마다 [시작, 끝
   while (c <= e) { var last = new Date(c.getFullYear(), c.getMonth() + 1, 0); out.push([ymd(c), ymd(last < e ? last : e)]); c = new Date(c.getFullYear(), c.getMonth() + 1, 1); }
   return out;
 }
+function weeks(from, to) {          // 'YYYYMMDD' 둘 → 7일씩 [시작, 끝] (조달청 계약정보는 한 번에 7일까지만 조회됨, 2026.11~)
+  var out = [], c = new Date(+from.slice(0, 4), +from.slice(4, 6) - 1, +from.slice(6, 8)), e = new Date(+to.slice(0, 4), +to.slice(4, 6) - 1, +to.slice(6, 8));
+  while (c <= e) { var z = new Date(c.getFullYear(), c.getMonth(), c.getDate() + 6); out.push([ymd(c), ymd(z < e ? z : e)]); c = new Date(c.getFullYear(), c.getMonth(), c.getDate() + 7); }
+  return out;
+}
 function fetchAll(path, base, segs, label, extra) {
   // 조달청 서버가 느려 4달씩 함께 받음 (달 하나는 여러 쪽일 수 있어 그 안에서는 차례로)
   var all = [], i = 0, done = 0, POOL = 4;
@@ -442,8 +447,8 @@ function fetchAll(path, base, segs, label, extra) {
       });
     }
     return pg().then(function () {
-      done++; log(label + ' ' + s[0].slice(0, 6) + ' : ' + got + '건');
-      el('prog').textContent = label + ' 받는 중… (' + done + '/' + segs.length + '개월)';
+      done++; if (got) log(label + ' ' + s[0] + '~' + s[1].slice(4) + ' : ' + got + '건');
+      el('prog').textContent = label + ' 받는 중… (' + done + '/' + segs.length + '구간)';
     });
   }
   function worker() { if (STOP || i >= segs.length) return Promise.resolve(); return one(segs[i++]).then(worker); }
@@ -460,14 +465,15 @@ el('run').onclick = function () {
   saveKey();
   var nt = readTitles().length; if (nt) log('기금회계 문서 제목 ' + nt + '건으로 기금을 찾습니다.');
   var back = +el('back').value || 24, from = new Date(+rs.slice(0, 4), +rs.slice(5, 7) - 1 - back, 1);
-  var segs = months(ymd(from), re.replace(/-/g, ''));
+  var segs = months(ymd(from), re.replace(/-/g, ''));                 // 관급자재(납품요구): 한 달씩
+  var wsegs = weeks(ymd(from), re.replace(/-/g, ''));                 // 공사·용역 계약: 7일씩
   STOP = false; el('run').disabled = true; el('stop').classList.remove('hide'); el('log').textContent = ''; el('res').innerHTML = '';
   el('logbox').classList.remove('hide');
   log('계약일·납품요구일 ' + iso(from) + ' ~ ' + re + ' (' + segs.length + '개월) / 준공예정일 ' + rs + ' ~ ' + re);
   var base = { key: key }, C = [], D = [], dErr = '';
   var jobs = Promise.resolve();
   ['공사', '용역'].forEach(function (b) {
-    jobs = jobs.then(function () { return fetchAll(OPS[b], base, segs, b, { insttDivCd: '2', insttCd: inst }).then(function (r) { r.forEach(function (x) { x._biz = b; }); C = C.concat(r); }); });
+    jobs = jobs.then(function () { return fetchAll(OPS[b], base, wsegs, b, { insttDivCd: '2', insttCd: inst }).then(function (r) { r.forEach(function (x) { x._biz = b; }); C = C.concat(r); }); });
   });
   jobs.then(function () {
     return fetchAll(DLVR, base, segs, '관급자재', { dminsttCd: inst }).then(function (r) { D = r; })
