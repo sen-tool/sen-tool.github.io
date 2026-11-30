@@ -387,12 +387,14 @@ function readPrev(file) {
 // 산출 월: 대상기간 M.11.~M+1.10.
 // 준공예정일: 대상기간 시작일 20일 전 ~ 끝나는 날 20일 전 (양 끝 포함)
 //   대상기간 20일 전에 준공된 공사는 대상기간 안에 대금이 나갈 수 있어서
+var CALC_TEXT = '산출 기준: 준공예정일이 대상기간 시작일 20일 전부터 종료일 20일 전까지인 공사·용역 (준공 후 약 20일 안에 대금이 지급되므로)';
 function setMonth(y, m) {
   if (m > 12) { y++; m -= 12; }
   el('ym').value = y + '-' + pad(m);
   var nx = new Date(y, m, 10);
-  el('period').value = m + '. 11. ~ ' + (nx.getMonth() + 1) + '. 10.';
-  el('rs').value = iso(new Date(y, m - 1, 11 - 20)); el('re').value = iso(new Date(nx.getFullYear(), nx.getMonth(), 10 - 20));
+  if (m === 12) nx = new Date(y, 11, 31);          // 12월은 연말이라 대상기간이 12. 31.까지
+  el('period').value = m + '. 11. ~ ' + (nx.getMonth() + 1) + '. ' + nx.getDate() + '.';
+  el('rs').value = iso(new Date(y, m - 1, 11 - 20)); el('re').value = iso(new Date(nx.getFullYear(), nx.getMonth(), nx.getDate() - 20));
 }
 el('ym').onchange = function () { var p = this.value.split('-'); if (p.length === 2) setMonth(+p[0], +p[1]); };
 
@@ -654,6 +656,10 @@ function save() {
     var ws = cloneSheet(wb, src, n0);
     ws.orderNo = Math.min.apply(null, wb.worksheets.filter(function (w) { return w !== ws; }).map(function (w) { return w.orderNo; })) - 1;   // 맨 앞으로
     if (L.periodCell) ws.getCell(L.periodCell).value = el('period').value;
+    // 위쪽 「산출 방법/기준」 설명 문장을 알기 쉬운 문장으로
+    for (var r1 = 1; r1 <= Math.min(4, L.head || 4); r1++) for (var c1 = 1; c1 <= 15; c1++) {
+      var cv = ws.getCell(r1, c1); if (typeof cv.value === 'string' && /^\s*산출\s*(방법|기준)/.test(cv.value)) cv.value = CALC_TEXT;
+    }
     if (L.rangeCell) ws.getCell(L.rangeCell).value = dshort(LIST.rs).replace(/^\d\d\. /, '') + ' ~ ' + dshort(LIST.re).replace(/^\d\d\. /, '');
     // 왼쪽 표: 지난달 줄 비우고 새로 채움 (모자라면 마지막 줄 서식으로 늘림)
     var first = L.head + 1, oldSum = L.sumRow, tplRow = oldSum - 1;
