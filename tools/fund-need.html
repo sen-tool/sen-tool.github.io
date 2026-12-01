@@ -507,11 +507,24 @@ function dedupD(rows) {
 }
 function build(C, D, rs, re, dErr) {
   var A = [], B = [];
+  /* 장기계속·계속비 계약은 차수마다 준공하고 대금을 받으므로 금차(이번 차수) 완료일·금차 금액으로 봄
+     (총 완료일로 보면 1차 준공이 범위에 들어도 놓침). 같은 사업의 「(장기-1차)」와 「(장기-총차)」가 함께 있으면 하나만 */
+  var seenLt = {};
   dedupC(C).forEach(function (x) {
-    var done = x.ttalCcmpltDate || x.ttalScmpltDate || x.thtmCcmpltDate || x.thtmScmpltDate || '';
+    var lt = /장기|계속비/.test(x.lngtrmCtnuDivNm || '');
+    var thtm = x.thtmCcmpltDate || x.thtmScmpltDate || '', ttal = x.ttalCcmpltDate || x.ttalScmpltDate || '';
+    var done = lt ? (thtm || ttal) : (ttal || thtm);
     if (!(done >= rs && done <= re)) return;
-    var o = { kind: x._biz, raw: x.cnstwkNm || x.cntrctNm || '', amt: Math.round((+x.totCntrctAmt || +x.thtmCntrctAmt || 0) / 1000), date: done,
-              sub: '계약 ' + (x.cntrctCnclsDate || '') + (x.pubPrcrmntLrgClsfcNm ? ' · ' + x.pubPrcrmntLrgClsfcNm : '') };
+    var raw = x.cnstwkNm || x.cntrctNm || '';
+    var amtWon = lt ? (+x.thtmCntrctAmt || +x.totCntrctAmt || 0) : (+x.totCntrctAmt || +x.thtmCntrctAmt || 0);
+    var o = { kind: x._biz, raw: raw, amt: Math.round(amtWon / 1000), date: done, lt: lt,
+              sub: '계약 ' + (x.cntrctCnclsDate || '') + (x.pubPrcrmntLrgClsfcNm ? ' · ' + x.pubPrcrmntLrgClsfcNm : '') +
+                   (lt ? ' · 장기계속 금차 완료일' + (ttal && ttal !== done ? ' (총 완료 ' + ttal + ')' : '') : '') };
+    if (lt) {
+      var k = norm(raw.replace(/\(\s*(장기계속|장기)[^)]*\)/g, '')) + '|' + done + '|' + o.amt, prev = seenLt[k];
+      if (prev) { if (/총차/.test(prev.raw) && !/총차/.test(raw)) { prev.raw = raw; prev.sub = o.sub; } return; }
+      seenLt[k] = o;
+    }
     (x._biz === '공사' || FAC[x.pubPrcrmntLrgClsfcNm] ? A : B).push(o);
   });
   dedupD(D).forEach(function (x) {
