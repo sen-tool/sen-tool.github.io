@@ -517,7 +517,7 @@ function build(C, D, rs, re, dErr) {
     if (!(done >= rs && done <= re)) return;
     var raw = x.cnstwkNm || x.cntrctNm || '';
     var amtWon = lt ? (+x.thtmCntrctAmt || +x.totCntrctAmt || 0) : (+x.totCntrctAmt || +x.thtmCntrctAmt || 0);
-    var o = { kind: x._biz, raw: raw, amt: Math.round(amtWon / 1000), date: done, lt: lt,
+    var o = { kind: x._biz, raw: raw, amt: Math.round(amtWon / 1000), date: done, lt: lt, cdate: x.cntrctCnclsDate || '',
               sub: '계약 ' + (x.cntrctCnclsDate || '') + (x.pubPrcrmntLrgClsfcNm ? ' · ' + x.pubPrcrmntLrgClsfcNm : '') +
                    (lt ? ' · 장기계속 금차 완료일' + (ttal && ttal !== done ? ' (총 완료 ' + ttal + ')' : '') : '') };
     if (lt) {
@@ -530,7 +530,7 @@ function build(C, D, rs, re, dErr) {
   dedupD(D).forEach(function (x) {
     var done = x.maxDlvrTmlmtDate || '';
     if (!/^\d{4}-\d{2}-\d{2}$/.test(done) || !(done >= rs && done <= re) || !(+x.dlvrReqAmt > 0)) return;
-    var o = { kind: '관급자재', raw: x.dlvrReqNm || '', amt: Math.round(+x.dlvrReqAmt / 1000), date: done, sub: '납품요구 ' + (x.dlvrReqRcptDate || '') + ' · ' + (x.rprsntPrdctClsfcNoNm ? x.rprsntPrdctClsfcNoNm + ' · ' : '') + (x.corpNm || '') };
+    var o = { kind: '관급자재', raw: x.dlvrReqNm || '', amt: Math.round(+x.dlvrReqAmt / 1000), date: done, cdate: x.dlvrReqRcptDate || '', sub: '납품요구 ' + (x.dlvrReqRcptDate || '') + ' · ' + (x.rprsntPrdctClsfcNoNm ? x.rprsntPrdctClsfcNoNm + ' · ' : '') + (x.corpNm || '') };
     // 사무용 의자 같은 물품 구입은 시설이 아님: 이름에 공사·관급자재·시설·설치·개선 등이 있는 것만
     (/공사|관급|시설|설치|개선|보수|교체|리모델링|조성|정비/.test(o.raw) ? A : B).push(o);
   });
@@ -569,9 +569,10 @@ function rowHtml(o, i, g) {
    「(기금회계)공사 집행 및 계약 요청(○○중 옥상방수공사)」에서 사업명을 뽑아,
    - 공사·용역: 사업명이 계약 이름과 같거나 계약 이름을 포함 (감리·폐기물 등 딸린 계약은 그 계약 제목이 있어야 함)
    - 관급자재: 관급자재 제목이고, 학교가 같고, 괄호 속 물품이 같음 */
-var ACT = /(용역\s*변경\s*시행\s*및\s*변경계약\s*요청|용역\s*(시행|집행)\s*및\s*계약\s*요청|(공사|용역)\s*집행\s*및\s*계약\s*요청|(공사|용역)집행\s*및\s*계약\s*요청|용역시행\s*및\s*계약요청|관급자재\s*(변경\s*)?구매(\s*및\s*계약)?(\s*요청)?|정밀안전점검\s*용역시행|정기안전점검\s*용역시행|설계변경\s*(시행\s*)?및\s*변경계약\s*요청|공사기간\s*연장\s*및\s*(변경계약|계약금액\s*변경)\s*요청|장기계속(공사|용역)\s*집행\s*및\s*계약\s*요청|설계용역\s*집행\s*및\s*계약\s*요청|기술지도\s*계약\s*요청|변경계약\s*요청)/;
+var ACT = /(장기계속(공사|용역)\s*\d+\s*차\s*집행\s*및\s*계약\s*요청|용역\s*변경\s*시행\s*및\s*변경계약\s*요청|용역\s*(시행|집행)\s*및\s*계약\s*요청|(공사|용역)\s*집행\s*및\s*계약\s*요청|(공사|용역)집행\s*및\s*계약\s*요청|용역시행\s*및\s*계약요청|관급자재\s*(변경\s*)?구매(\s*및\s*계약)?(\s*요청)?|정밀안전점검\s*용역시행|정기안전점검\s*용역시행|설계변경\s*(시행\s*)?및\s*변경계약\s*요청|공사기간\s*연장\s*및\s*(변경계약|계약금액\s*변경)\s*요청|장기계속(공사|용역)\s*집행\s*및\s*계약\s*요청|설계용역\s*집행\s*및\s*계약\s*요청|기술지도\s*계약\s*요청|변경계약\s*요청)/;
 function tnorm(s) {
-  return String(s || '').replace(/서울(?=[가-힣]{1,6}(초|중|고|학교|유))/g, '').replace(/초등학교/g, '초').replace(/중학교/g, '중').replace(/고등학교/g, '고')
+  // 「(장기-1차)」「(장기계속, 총차)」 같은 차수 표시는 떼고 비교
+  return String(s || '').replace(/\(\s*(장기계속|장기)[^)]*\)|\(\s*\d+\s*차\s*\)/g, '').replace(/서울(?=[가-힣]{1,6}(초|중|고|학교|유))/g, '').replace(/초등학교/g, '초').replace(/중학교/g, '중').replace(/고등학교/g, '고')
     .replace(/관급자재|구매설치|구매/g, '').replace(/[\s()\[\]（）,·\-_.]/g, '');
 }
 var TITLES = null;
@@ -583,17 +584,22 @@ function readTitles() {
     var p = t.slice(m.index + m[0].length).replace(/^[\s\-]+/, '').replace(/^[\[(]/, '').replace(/[\])]\s*$/, '');
     var prod = (/\(([^()]*)\)\s*$/.exec(p) || [])[1] || '';
     var sch = (/([가-힣]{1,8}?(초|중|고|유|학교))(?=[\s외(]|$|[가-힣])/.exec(p.replace(/^서울/, '')) || [])[1] || '';
-    TITLES.push({ t: t, p: tnorm(p), gw: /관급자재/.test(t), prod: tnorm(prod), sch: tnorm(sch) });
+    TITLES.push({ t: t, p: tnorm(p), gw: /관급자재/.test(t), prod: tnorm(prod), sch: tnorm(sch), ch: chasu(t) });
   });
   return TITLES;
 }
+// 장기계속 차수: 「(장기-1차)」「(장기계속, 1차)」「장기계속용역 2차」 → '1' / '2', 총차 → '' (차수 비교 안 함)
+function chasu(s) { var m = /장기[^)\]]*?(\d+)\s*차/.exec(String(s || '')); return m ? m[1] : ''; }
 function kindOf(s) { return /용역$/.test(s) ? '용역' : /공사$/.test(s) ? '공사' : ''; }
 function titleFund(o) {
   if (!TITLES || !TITLES.length) return '';
+  if (o.cdate && o.cdate < '2026') return '';      // 교육시설환경개선기금은 2026년부터: 2025년 이전 계약·납품요구는 교특
+  var ich = chasu(o.raw);
   var n = tnorm(o.raw), gw = /관급자재/.test(o.raw);
   var prod = tnorm((/\(([^()]*)\)[^()]*$/.exec(o.raw) || [])[1] || ''), sch = tnorm((/([가-힣]{1,8}?(초|중|고|유|학교))/.exec(String(o.raw).replace(/^\s*(\[긴급\]\s*)?(서울)?/, '')) || [])[1] || '');
   for (var i = 0; i < TITLES.length; i++) {
     var T = TITLES[i];
+    if (T.ch && ich && T.ch !== ich) continue;     // 2차 기금 제목으로 1차 계약을 기금으로 보지 않음
     if (gw) { if (T.gw && sch && T.p.indexOf(sch) === 0 && prod && (T.prod ? T.prod === prod : T.p.indexOf(prod) >= 0)) return '기금 문서 제목'; }
     else if (T.p && (T.p === n || (T.p.indexOf(n) >= 0 && kindOf(T.p) === kindOf(n)))) return '기금 문서 제목';   // 「…공사 감리용역」 제목으로 그 공사를 기금으로 보지 않음
   }
