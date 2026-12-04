@@ -579,13 +579,13 @@ function detectTier(trips){
   return { lo: top[0], hi: top[1] };
 }
 function won(n){ return Number(n).toLocaleString(); }
-var ODD = [], SPLIT = [];          // 단가로 나누지 못한 출장 / 여러 날을 단가 조합으로 나눈 출장
+var ODD = [], SPLIT = [], MERGED = [];   // 단가로 나누지 못한 출장 / 여러 날을 단가 조합으로 나눈 출장 / 같은 날 4시간 미만 2건을 4시간 이상 1건으로 합친 것
 function oddTrips(){ return ODD; }
 
 /* ===================== 배치 ===================== */
 function build(target, roster, peopleCount){
   var byName = {}, byRow = {}, order = [];
-  ODD = []; SPLIT = [];
+  ODD = []; SPLIT = []; MERGED = [];
   target.trips.forEach(function(t){ if (!byRow[t.row]) { byRow[t.row] = []; order.push(t.row); } byRow[t.row].push(t); });
   order.forEach(function(rw){
     var g = byRow[rw], t0 = g[0], k = t0.name || "(이름없음)";
@@ -604,6 +604,19 @@ function build(target, roster, peopleCount){
       return;
     }
     g.forEach(function(t){ byName[k].other.push(t); ODD.push(t); });
+  });
+  /* 같은 사람·같은 날 4시간 미만(낮은 단가) 2건 → 4시간 이상(높은 단가) 1건
+     금액이 같을 때만 (높은 단가 = 낮은 단가 × 2) */
+  if (TIER.hi === TIER.lo * 2) Object.keys(byName).forEach(function(k){
+    var b = byName[k], cnt = {};
+    b.half.forEach(function(d){ cnt[d] = (cnt[d] || 0) + 1; });
+    Object.keys(cnt).forEach(function(d){
+      var pairs = Math.floor(cnt[d] / 2); d = +d;
+      for (var i = 0; i < pairs; i++){
+        for (var r2 = 0; r2 < 2; r2++) b.half.splice(b.half.indexOf(d), 1);
+        b.full.push(d); MERGED.push({ name: k, day: d });
+      }
+    });
   });
 
   var rows = [];
@@ -1018,6 +1031,7 @@ function verifyBook2(buf, wbE){
     if (!want[k]) want[k] = { days: [], amt: 0 };
     want[k].days.push(t.day); want[k].amt += t.amt;
   });
+  MERGED.forEach(function(x){ var w = want[norm(x.name)]; if (w){ var i = w.days.indexOf(x.day); if (i >= 0) w.days.splice(i, 1); } });   // 같은 날 2건 → 1건으로 합친 것
   var people = 0, bad = [];
   function multi(a){ var m = {}; a.forEach(function(d){ m[d] = (m[d] || 0) + 1; }); return m; }
   Object.keys(want).forEach(function(k){
@@ -1467,6 +1481,10 @@ function render(){
            return esc(x.name)+' '+(x.from.getMonth()+1)+'. '+x.from.getDate()+'. ~ '+(x.to.getMonth()+1)+'. '+x.to.getDate()+'. '+won(x.amt)+'원 → '+
                   won(TIER.hi)+'원 '+x.hi+'일('+x.hiDays.join(', ')+'일) + '+won(TIER.lo)+'원 '+x.lo+'일';
          }).join('<br>')+(SPLIT.length>8?'<br>외 '+(SPLIT.length-8)+'건':'')+'</div>';
+  }
+  if (MERGED.length){
+    h += '<div class="msg info" style="font-size:12.5px"><b>같은 날 4시간 미만 출장 2건 → 4시간 이상 1건으로 합친 것 '+MERGED.length+'건</b> ('+won(TIER.lo)+'원 × 2 = '+won(TIER.hi)+'원, 금액 같음)<br>'+
+         MERGED.slice(0,10).map(function(x){ return esc(x.name)+' '+META.month+'. '+x.day+'.'; }).join(', ')+(MERGED.length>10?' 외 '+(MERGED.length-10)+'건':'')+'</div>';
   }
   var odd = oddTrips();
   if (odd.length){
