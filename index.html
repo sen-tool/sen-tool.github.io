@@ -446,7 +446,7 @@
     <div class="group">소통</div>
     <a href="#feedback" data-id="feedback"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>의견·오류 보내기</a>
   </nav>
-  <div class="foot"><a href="#updates" id="ver" title="업데이트 소식 보기">v1.15.4 · 2026.12.01 11:17 수정</a></div>
+  <div class="foot"><a href="#updates" id="ver" title="업데이트 소식 보기">v1.15.5 · 2026.12.04 10:00 수정</a></div>
 </aside>
 
 <div class="main">
@@ -505,6 +505,12 @@
         <p class="lead">고친 내용을 버전별로 적어 둡니다.</p>
       </header>
       <div class="upd">
+        <div class="upd-item">
+          <div class="upd-v"><b>v1.15.5</b><span>2026.12.04 10:00</span></div>
+          <ul>
+            <li>관내출장여비: <b>단가가 10,000원·20,000원이 아닌 달</b>(예: 예산 부족으로 5,000원·10,000원)도 맞게 만듦 — 대상목록의 하루 금액에서 두 단가를 찾아 왼쪽·오른쪽 칸을 나누고, 내려받는 파일의 머리글 금액·지급액 수식·요약 시트 단가도 그 금액으로 바꿈. 화면에서 단가를 직접 고칠 수도 있음 (전에는 4시간 이상 10,000원이 반일 칸으로 몰리고 5,000원 건은 빠졌음)</li>
+          </ul>
+        </div>
         <div class="upd-item">
           <div class="upd-v"><b>v1.15.4</b><span>2026.12.01 11:17</span></div>
           <ul>
@@ -1565,8 +1571,8 @@
   });
 
   (function () {
-    var VERSION = '1.15.4';       // 도구를 고칠 때마다 올리면 예전 화면이 남지 않습니다
-    var UPDATED = '2026.12.01 11:17';  // 고친 날짜 (왼쪽 메뉴 아래에 버전과 함께 표시)
+    var VERSION = '1.15.5';       // 도구를 고칠 때마다 올리면 예전 화면이 남지 않습니다
+    var UPDATED = '2026.12.04 10:00';  // 고친 날짜 (왼쪽 메뉴 아래에 버전과 함께 표시)
     document.getElementById('ver').textContent = 'v' + VERSION + ' · ' + UPDATED + ' 수정';
     var TOOLS = {
       'overtime-meal':    '특근매식비 내역서 만들기',

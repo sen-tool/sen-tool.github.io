@@ -551,14 +551,31 @@ function readRoster(wb){
   return names;
 }
 
+/* ===================== 단가 =====================
+   표는 「낮은 단가(왼쪽, 보통 10,000원)」·「높은 단가(오른쪽, 보통 20,000원)」 두 칸으로 나뉩니다.
+   예산이 모자라 단가를 낮춘 달(예: 5,000원·10,000원)도 있어, 대상목록의 하루 금액에서 두 단가를 찾습니다. */
+var TIER = { lo: 10000, hi: 20000, user: false };
+function detectTier(trips){
+  var cnt = {};
+  trips.forEach(function(t){ cnt[t.unit] = (cnt[t.unit] || 0) + 1; });
+  var u = Object.keys(cnt).map(Number).filter(function(v){ return v > 0; });
+  if (!u.length || u.every(function(v){ return v === 10000 || v === 20000; })) return { lo: 10000, hi: 20000 };
+  u.sort(function(a, b){ return cnt[b] - cnt[a]; });
+  var top = u.slice(0, 2).sort(function(a, b){ return a - b; });
+  if (top.length === 1) return top[0] === 20000 ? { lo: 10000, hi: 20000 } : { lo: top[0], hi: top[0] * 2 };
+  return { lo: top[0], hi: top[1] };
+}
+function won(n){ return Number(n).toLocaleString(); }
+function oddTrips(){ return T1 ? T1.trips.filter(function(t){ return t.unit !== TIER.lo && t.unit !== TIER.hi; }) : []; }
+
 /* ===================== 배치 ===================== */
 function build(target, roster, peopleCount){
   var byName = {};
   target.trips.forEach(function(t){
     var k = t.name || "(이름없음)";
     if (!byName[k]) byName[k] = { name:k, half:[], full:[], other:[] };
-    if (t.unit === 10000) byName[k].half.push(t.day);
-    else if (t.unit === 20000) byName[k].full.push(t.day);
+    if (t.unit === TIER.lo) byName[k].half.push(t.day);
+    else if (t.unit === TIER.hi) byName[k].full.push(t.day);
     else byName[k].other.push(t);
   });
 
@@ -658,8 +675,8 @@ function makeWorkbook(rows, meta){
   ws.mergeCells(3,1,4,1); ws.getCell(3,1).value = "번호";
   ws.mergeCells(3,2,4,2); ws.getCell(3,2).value = "직위(급)";
   ws.mergeCells(3,3,4,3); ws.getCell(3,3).value = "성 명";
-  ws.mergeCells(3,4,3,22); ws.getCell(3,4).value = "4시간 미만 또는 공용차량 이용시(10,000원/출장일)";
-  ws.mergeCells(3,23,3,46); ws.getCell(3,23).value = "4시간 이상(20,000원/출장일)";
+  ws.mergeCells(3,4,3,22); ws.getCell(3,4).value = "4시간 미만 또는 공용차량 이용시(" + won(TIER.lo) + "원/출장일)";
+  ws.mergeCells(3,23,3,46); ws.getCell(3,23).value = "4시간 이상(" + won(TIER.hi) + "원/출장일)";
   ws.mergeCells(3,47,4,47); ws.getCell(3,47).value = "지급액";
   ws.mergeCells(3,48,4,48); ws.getCell(3,48).value = "비 고";
   ws.mergeCells(4,4,4,21); ws.getCell(4,4).value = "출장일자";
@@ -695,7 +712,7 @@ function makeWorkbook(rows, meta){
 
     row.getCell(22).value = { formula: "COUNTIF(D"+r+":U"+r+',">"&0)' };
     row.getCell(46).value = { formula: "COUNTIF(W"+r+":AS"+r+',">"&0)' };
-    row.getCell(47).value = { formula: "(V"+r+"*10000)+(AT"+r+"*20000)" };
+    row.getCell(47).value = { formula: "(V"+r+"*"+TIER.lo+")+(AT"+r+"*"+TIER.hi+")" };
 
     for (var c=1; c<=48; c++){
       var cell = row.getCell(c);
@@ -714,7 +731,7 @@ function makeWorkbook(rows, meta){
   ws.mergeCells(sumRow,23,sumRow,45); rs.getCell(23).value = "합   계";
   rs.getCell(22).value = { formula: "SUM(V"+first+":V"+last+")" };
   rs.getCell(46).value = { formula: "SUM(AT"+first+":AT"+last+")" };
-  rs.getCell(47).value = { formula: "(V"+sumRow+"*10000)+(AT"+sumRow+"*20000)" };
+  rs.getCell(47).value = { formula: "(V"+sumRow+"*"+TIER.lo+")+(AT"+sumRow+"*"+TIER.hi+")" };
   for (var c2=1; c2<=48; c2++){
     var cc = rs.getCell(c2);
     // 원본 : A·V·AT 는 14pt, 지급액(AU)·비고(AV) 는 12pt
@@ -748,8 +765,8 @@ function makeWorkbook(rows, meta){
   w2.mergeCells(3,2,4,2); w2.getCell(3,2).value = "성명";
   w2.mergeCells(3,3,3,6); w2.getCell(3,3).value = "관내출장";
   w2.mergeCells(3,7,4,7); w2.getCell(3,7).value = "합계";
-  w2.getCell(4,3).value = "일수"; w2.getCell(4,4).value = 10000;
-  w2.getCell(4,5).value = "일수"; w2.getCell(4,6).value = 20000;
+  w2.getCell(4,3).value = "일수"; w2.getCell(4,4).value = TIER.lo;
+  w2.getCell(4,5).value = "일수"; w2.getCell(4,6).value = TIER.hi;
 
   // 3행
   for (var c3=1; c3<=7; c3++){
@@ -910,6 +927,31 @@ function attachSheets(wb){
   return step.then(function(){ return wb; });
 }
 
+/* 단가가 10,000·20,000원이 아닌 달: 시트의 머리글 금액 글자, 머리글 숫자 칸, 수식 속 10000·20000을 이번 단가로
+   (한꺼번에 바꿔서 10,000→5,000 뒤에 20,000→10,000이 다시 바뀌는 일이 없음) */
+function retier(sheet, headUpTo){
+  if (TIER.lo === 10000 && TIER.hi === 20000) return 0;
+  var map = { "10000": TIER.lo, "20000": TIER.hi }, n = 0;
+  function swapNum(str){ return str.replace(/(^|[^\d.,])(10,?000|20,?000)(?![\d.]|,\d)/g, function(m, a, b){ var v = map[b.replace(/,/g, "")]; n++; return a + (/,/.test(b) ? won(v) : String(v)); }); }
+  sheet.eachRow({ includeEmpty: false }, function(row, r){
+    row.eachCell({ includeEmpty: false }, function(cell){
+      if (cell.isMerged && cell.master && cell.master.address !== cell.address) return;   // 합친 셀은 첫 칸만 (두 번 바뀌지 않게)
+      var v = cell.value;
+      if (v && typeof v === "object" && typeof v.formula === "string" && /10000|20000/.test(v.formula)) {
+        cell.value = { formula: swapNum(v.formula) };              // 계산값은 엑셀이 다시 계산
+      } else if (r <= headUpTo && typeof v === "string" && /10,?000|20,?000/.test(v)) {
+        cell.value = swapNum(v);
+      } else if (r <= headUpTo && (v === 10000 || v === 20000)) {
+        cell.value = map[String(v)]; n++;
+      } else if (v && typeof v === "object" && v.richText && r <= headUpTo) {
+        var t = v.richText.map(function(x){ return x.text; }).join("");
+        if (/10,?000|20,?000/.test(t)) cell.value = swapNum(t);
+      }
+    });
+  });
+  return n;
+}
+
 /* ===================== 지난달 파일을 틀로 채우기 =====================
    그 파일을 그대로 열어 날짜 칸만 지우고 새로 채웁니다.
    서식·수식·명단·부서별 차이가 모두 유지됩니다. */
@@ -945,6 +987,7 @@ function fillTemplate(buf, rows, L, meta){
       return false;
     }
     retitle(ws, Math.max(1, L.head - 1));
+    retier(ws, L.head + 1);                     // 단가가 바뀐 달이면 머리글 금액·지급액 수식도
     // 부서명은 화면에서 바꾸셨을 때만 덮어씁니다
     if (meta.dept && meta.dept !== meta.tplDept){
       var t2 = ws.getCell(2,1);
@@ -1011,6 +1054,7 @@ function fillTemplate(buf, rows, L, meta){
 
     if (w2){
       retitle(w2, 4);
+      retier(w2, 8);
 
       /* 요약 머리글에서 '순번·성명·일수' 열을 찾습니다.
          일수가 수식이 아니라 값으로 적힌 파일도 있어서, 그런 경우 직접 채웁니다. */
@@ -1168,6 +1212,7 @@ function take(which, f){
         var g = XLSX.utils.sheet_to_json(wb.Sheets[pickTargetSheet(wb)],
                                          {header:1, raw:false, defval:null});
         T1 = readTarget(g);
+        var dt = detectTier(T1.trips); TIER = { lo: dt.lo, hi: dt.hi, user: false };
         T1_BUF = e.target.result.slice(0);
         mark(el("dz1"), f.name, "출장 " + T1.trips.length + "일 · " + T1.total.toLocaleString() + "원");
       } else {
@@ -1215,7 +1260,7 @@ function render(){
 
   var half = 0, full = 0;
   ROWS.forEach(function(p){ half += p.half.length; full += p.full.length; });
-  var calc = half*10000 + full*20000;
+  var calc = half*TIER.lo + full*TIER.hi;
 
   var h = '<div class="card">';
 
@@ -1232,9 +1277,19 @@ function render(){
          '그래서 7월 5일과 8월 5일이 <b>같은 칸에 겹쳐 버립니다.</b><br><br>'+
          'K에듀파인에서 <b>한 달씩 기간을 잡아</b> 다시 받아 주세요.</div>';
   }
-  if (T1.odd.length){
-    h += '<div class="msg warn"><b>10,000원·20,000원이 아닌 건이 '+T1.odd.length+'건 있습니다.</b><br>'+
-         T1.odd.slice(0,5).map(function(x){
+  // 이번 달 단가 (대상목록에서 찾음 · 직접 고칠 수 있음)
+  var std = TIER.lo === 10000 && TIER.hi === 20000;
+  h += '<div class="msg '+(std ? 'info' : 'warn')+'" style="font-size:13px"><b>단가</b> &nbsp;'+
+       '왼쪽 칸 <input type="number" id="tierLo" value="'+TIER.lo+'" step="1000" min="0" style="width:90px"> 원 · '+
+       '오른쪽 칸 <input type="number" id="tierHi" value="'+TIER.hi+'" step="1000" min="0" style="width:90px"> 원'+
+       (std ? ' <span style="color:#6b7280">(보통 단가)</span>'
+            : '<br>이번 달 대상목록의 하루 금액이 10,000원·20,000원이 아니라 <b>'+won(TIER.lo)+'원·'+won(TIER.hi)+'원</b>으로 나눴습니다'+(TIER.user?' (직접 고침)':'')+'. 내려받는 파일의 머리글 금액과 지급액 수식도 이 단가로 바꿉니다.')+
+       '</div>';
+  var odd = oddTrips();
+  if (odd.length){
+    h += '<div class="msg warn"><b>'+won(TIER.lo)+'원·'+won(TIER.hi)+'원이 아닌 건이 '+odd.length+'건 있습니다.</b><br>'+
+         odd.slice(0,5).map(function(t){
+           var x = { date: ymd(t.date), name: t.name, unit: t.unit };
            return x.date+" "+esc(x.name||"(이름없음)")+" · 하루 "+x.unit.toLocaleString()+"원";
          }).join("<br>") +
          '<br>이 건들은 표에 넣지 않았습니다. 직접 확인해 주세요.</div>';
@@ -1291,12 +1346,12 @@ function render(){
   h += '<div class="card"><h2 style="margin-top:0">사람별 배치</h2>';
   h += '<div class="scroll"><table class="lst"><thead><tr>'+
        '<th>번호</th><th>직위(급)</th><th>성명</th>'+
-       '<th>반일<br>일수</th><th>반일 출장일자 (10,000원)</th>'+
-       '<th>종일<br>일수</th><th>종일 출장일자 (20,000원)</th>'+
+       '<th>반일<br>일수</th><th>반일 출장일자 ('+won(TIER.lo)+'원)</th>'+
+       '<th>종일<br>일수</th><th>종일 출장일자 ('+won(TIER.hi)+'원)</th>'+
        '<th>지급액</th></tr></thead><tbody>';
 
   ROWS.forEach(function(p){
-    var amt = p.half.length*10000 + p.full.length*20000;
+    var amt = p.half.length*TIER.lo + p.full.length*TIER.hi;
     h += '<tr'+(p.extra?' class="warn2"':'')+'>'+
          '<td>'+p.no+'</td>'+
          '<td class="nm">'+esc(p.rank)+'</td>'+
@@ -1313,6 +1368,15 @@ function render(){
   h += '</tbody></table></div></div>';
 
   out.innerHTML = h;
+
+  ["tierLo", "tierHi"].forEach(function(id){
+    if (el(id)) el(id).onchange = function(){
+      var lo = Math.round(+el("tierLo").value || 0), hi = Math.round(+el("tierHi").value || 0);
+      if (!(lo > 0 && hi > 0 && lo !== hi)) { alert("두 단가를 0보다 크고 서로 다르게 넣어 주세요."); render(); return; }
+      TIER = { lo: Math.min(lo, hi), hi: Math.max(lo, hi), user: true };
+      render();
+    };
+  });
 
   if (el("tplSheet")) el("tplSheet").onchange = function(){
     TPL_SHEET = this.value;
