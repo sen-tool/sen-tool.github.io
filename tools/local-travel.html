@@ -452,13 +452,25 @@ function parseLayout(g){
   var halfStart=-1, fullStart=-1, W=0;
   for (var j2=0;j2<80;j2++) if (hrow[j2]!=null) W=j2;
   W = Math.max(W, (g[head+1]||[]).length) + 2;
+  /* 단가가 달마다 바뀔 수 있어(10,000·20,000원, 5,000·10,000원 …) 금액이 아니라
+     「○원」이 적힌 머리글 칸 두 개(왼쪽=낮은 단가, 오른쪽=높은 단가)로 찾고, 없으면 「4시간 미만/이상」 글자로 */
+  var money = [];
   for (var j3=0;j3<W;j3++){
     var t = String(hrow[j3]==null?"":hrow[j3]);
-    if (halfStart<0 && /10,?000/.test(t)) halfStart=j3;
-    if (fullStart<0 && /20,?000/.test(t)) fullStart=j3;
+    if (/(\d{1,3}(,\d{3})+|\d{4,})\s*원/.test(t)) money.push(j3);
+  }
+  var tLo = 0, tHi = 0;
+  function amtIn(t){ var m = String(t).match(/(\d{1,3}(?:,\d{3})+|\d{4,})\s*원/); return m ? +m[1].replace(/,/g, "") : 0; }
+  if (money.length >= 2){ halfStart = money[0]; fullStart = money[1]; tLo = amtIn(hrow[halfStart]); tHi = amtIn(hrow[fullStart]); }
+  else {
+    for (var j5=0;j5<W;j5++){
+      var t5 = norm(hrow[j5]);
+      if (halfStart<0 && /미만|공용차량/.test(t5)) halfStart=j5;
+      else if (fullStart<0 && /4시간이상|이상/.test(t5)) fullStart=j5;
+    }
   }
   if (halfStart<0 || fullStart<0 || halfStart===fullStart)
-    throw new Error("10,000원·20,000원 구간을 찾지 못했습니다.");
+    throw new Error("두 단가 구간(예: 10,000원·20,000원)을 찾지 못했습니다.");
 
   // 각 구간의 '일수' 열
   var sub = g[head+1]||[];
@@ -499,7 +511,7 @@ function parseLayout(g){
     cNo: cNo+1, cRank: cRank>=0?cRank+1:0, cName: cName+1,
     halfFrom: halfStart+1, halfTo: halfDays, halfDays: halfDays+1,
     fullFrom: fullStart+1, fullTo: fullDays, fullDays: fullDays+1,
-    cPay: cPay>=0?cPay+1:0,
+    cPay: cPay>=0?cPay+1:0, tLo: tLo || 10000, tHi: tHi || 20000,   // 지난달 파일의 단가 (머리글 금액)
     first: first+1, last: last+1, roster: roster
   };
 }
@@ -942,6 +954,102 @@ function attachSheets(wb){
   return step.then(function(){ return wb; });
 }
 
+/* ===================== 검산 =====================
+   만든 엑셀을 다시 읽어서 대상목록 원본과 사람별·날짜별로 맞춰 봅니다. (이 브라우저 안에서만)
+   - 날짜: 대상목록의 출장일이 그 사람 줄에 빠짐없이, 없는 날짜 없이
+   - 일수: 일수 수식이 세는 범위 밖에 적힌 날짜가 없는지
+   - 지급액: 지급액 수식(일수×단가)으로 계산한 금액 = 그 사람 대상목록 금액 합계
+   - 사람: 대상목록에는 있는데 표에 없는 사람 */
+function verifyBook(buf){
+  // 값·머리글은 SheetJS로, 수식은 ExcelJS로 읽음 (도구가 쓴 수식 칸은 계산값이 없어 SheetJS가 건너뜀)
+  return new ExcelJS.Workbook().xlsx.load(buf.slice ? buf.slice(0) : buf).then(function(wbE){ return verifyBook2(buf, wbE); });
+}
+function verifyBook2(buf, wbE){
+  var wbX = XLSX.read(new Uint8Array(buf), { type: "array" });
+  var main = TPL && TPL.sheet ? TPL.sheet : "일반여비";
+  if (!wbX.Sheets[main]) main = wbX.SheetNames[0];
+  var L2 = readLayout(wbX, main), ws = wbX.Sheets[main], wsE = wbE.getWorksheet(main);
+  function cell(r, c){
+    var x = ws[XLSX.utils.encode_cell({ r: r - 1, c: c - 1 })] || null;
+    var e = wsE ? wsE.getCell(r, c).value : null;
+    if (e && typeof e === "object" && typeof e.formula === "string") { x = x ? Object.assign({}, x) : {}; x.f = e.formula; }
+    else if (e && typeof e === "object" && typeof e.sharedFormula === "string") { x = x ? Object.assign({}, x) : {}; x.f = e.sharedFormula; }
+    return x;
+  }
+  function val(r, c){ var x = cell(r, c); return x ? x.v : null; }
+  function colNo(a){ var v = 0; for (var i = 0; i < a.length; i++) v = v * 26 + (a.charCodeAt(i) - 64); return v; }
+  function colOf(n){ var s = ""; while (n > 0){ var m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = (n - m - 1) / 26; } return s; }
+  function counted(r, daysCol, from, to){
+    var x = cell(r, daysCol), m = x && x.f && String(x.f).match(/\(\s*\$?([A-Z]+)\$?\d+\s*:\s*\$?([A-Z]+)\$?\d+\s*\)/);
+    return m ? [colNo(m[1]), colNo(m[2])] : [from, to];
+  }
+  var got = {}, probs = [];
+  for (var r = L2.first; r <= L2.last; r++){
+    var nm = norm(val(r, L2.cName)), hr = counted(r, L2.halfDays, L2.halfFrom, L2.halfTo), fr = counted(r, L2.fullDays, L2.fullFrom, L2.fullTo);
+    var days = [], hc = 0, fc = 0, outside = [];
+    for (var c = L2.halfFrom; c <= L2.fullTo; c++){
+      if (c === L2.halfDays) continue;
+      var v = val(r, c); if (v === null || v === undefined || v === "") continue;
+      var d = +v; if (!(d >= 1 && d <= 31)) continue;
+      days.push(d);
+      if (c >= hr[0] && c <= hr[1]) hc++; else if (c >= fr[0] && c <= fr[1]) fc++; else outside.push(d);
+    }
+    if (!nm){ if (days.length) probs.push((r) + "행: 이름 없이 날짜가 적혀 있음"); continue; }
+    // 지급액 수식에서 「일수 칸 × 단가」를 찾아 계산
+    var pf = L2.cPay ? cell(r, L2.cPay) : null, pay = null;
+    if (pf && pf.f){
+      var f = String(pf.f).replace(/\$/g, ""), sum = 0, ok = false, mm, re1 = /([A-Z]+)(\d+)\s*\*\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*\*\s*([A-Z]+)(\d+)/g;
+      while ((mm = re1.exec(f))){
+        var col = colNo(mm[1] || mm[5]), mult = +(mm[3] || mm[4]);
+        var cnt = col === L2.halfDays ? hc : col === L2.fullDays ? fc : null;
+        if (cnt === null) { ok = false; break; }
+        sum += cnt * mult; ok = true;
+      }
+      if (ok) pay = sum;
+    } else if (pf && typeof pf.v === "number") pay = pf.v;
+    if (!got[nm]) got[nm] = { days: [], pay: 0, payOk: true, outside: [] };
+    got[nm].days = got[nm].days.concat(days); got[nm].outside = got[nm].outside.concat(outside);
+    if (pay === null) got[nm].payOk = false; else got[nm].pay += pay;
+  }
+  // 대상목록 원본
+  var want = {};
+  T1.trips.forEach(function(t){
+    var k = norm(t.name) || "(이름없음)";
+    if (!want[k]) want[k] = { days: [], amt: 0 };
+    want[k].days.push(t.day); want[k].amt += t.amt;
+  });
+  var people = 0, bad = [];
+  function multi(a){ var m = {}; a.forEach(function(d){ m[d] = (m[d] || 0) + 1; }); return m; }
+  Object.keys(want).forEach(function(k){
+    people++;
+    var w = want[k], g = got[k], msg = [];
+    if (!g){ bad.push({ name: k, msg: ["표에 이 사람 줄이 없음 (출장 " + w.days.length + "일 · " + won(Math.round(w.amt)) + "원)"] }); return; }
+    var mw = multi(w.days), mg = multi(g.days), miss = [], extra = [];
+    Object.keys(mw).forEach(function(d){ for (var i = (mg[d] || 0); i < mw[d]; i++) miss.push(+d); });
+    Object.keys(mg).forEach(function(d){ for (var i = (mw[d] || 0); i < mg[d]; i++) extra.push(+d); });
+    if (miss.length) msg.push("표에 없는 출장일: " + miss.sort(function(a,b){return a-b;}).join(", ") + "일");
+    if (extra.length) msg.push("대상목록에 없는 날짜가 표에 있음: " + extra.sort(function(a,b){return a-b;}).join(", ") + "일");
+    if (g.outside.length) msg.push("일수 수식이 세지 않는 칸에 적힌 날짜: " + g.outside.join(", ") + "일 (일수·지급액에 안 들어감)");
+    if (!g.payOk) msg.push("지급액 수식을 읽지 못해 금액은 확인 못 함");
+    else if (Math.round(g.pay) !== Math.round(w.amt)) msg.push("지급액 " + won(Math.round(g.pay)) + "원 ≠ 대상목록 " + won(Math.round(w.amt)) + "원");
+    if (msg.length) bad.push({ name: k, msg: msg });
+  });
+  Object.keys(got).forEach(function(k){ if (!want[k] && got[k].days.length) bad.push({ name: k, msg: ["대상목록에 없는 사람인데 날짜가 적혀 있음: " + got[k].days.join(", ") + "일"] }); });
+  return { people: people, bad: bad, probs: probs, sheet: main };
+}
+function showVerify(v){
+  var box = el("verify"); if (!box){ box = document.createElement("div"); box.id = "verify"; out.insertBefore(box, out.firstChild.nextSibling); }
+  var h = '<div class="card"><h2 style="margin-top:0">검산 <span style="font-weight:400;color:#6b7280;font-size:12px">내려받은 파일을 다시 읽어 대상목록과 사람별·날짜별로 맞춰 봄 · 「' + esc(v.sheet) + '」 시트</span></h2>';
+  if (!v.bad.length && !v.probs.length)
+    h += '<div class="msg ok"><b>' + v.people + '명 모두 일치합니다.</b> 출장일·일수·지급액이 대상목록과 같습니다.</div>';
+  else {
+    h += '<div class="msg err"><b>대상목록과 다른 곳이 ' + (v.bad.length + v.probs.length) + '건 있습니다.</b> (전체 ' + v.people + '명)<br>' +
+         v.bad.map(function(b){ return '<b>' + esc(b.name) + '</b> — ' + b.msg.map(esc).join(' · '); }).concat(v.probs.map(esc)).join('<br>') + '</div>';
+  }
+  box.innerHTML = h + '</div>';
+  box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
 /* 금액이 칸보다 길어 「###」으로 보이지 않게: 금액 칸(지급액·요약 금액) 너비를 그 달 합계가 들어갈 만큼 넓힘.
    칸을 줄이지는 않음 (지난달 파일 서식 그대로 두고, 모자랄 때만 넓힘) */
 function fitMoney(wb){
@@ -993,23 +1101,26 @@ function fitNumbers(wb){
 
 /* 단가가 10,000·20,000원이 아닌 달: 시트의 머리글 금액 글자, 머리글 숫자 칸, 수식 속 10000·20000을 이번 단가로
    (한꺼번에 바꿔서 10,000→5,000 뒤에 20,000→10,000이 다시 바뀌는 일이 없음) */
-function retier(sheet, headUpTo){
-  if (TIER.lo === 10000 && TIER.hi === 20000) return 0;
-  var map = { "10000": TIER.lo, "20000": TIER.hi }, n = 0;
-  function swapNum(str){ return str.replace(/(^|[^\d.,])(10,?000|20,?000)(?![\d.]|,\d)/g, function(m, a, b){ var v = map[b.replace(/,/g, "")]; n++; return a + (/,/.test(b) ? won(v) : String(v)); }); }
+function retier(sheet, headUpTo, fromLo, fromHi){
+  fromLo = fromLo || 10000; fromHi = fromHi || 20000;
+  if (TIER.lo === fromLo && TIER.hi === fromHi) return 0;
+  var map = {}, n = 0; map[fromLo] = TIER.lo; map[fromHi] = TIER.hi;
+  function pat(v){ return String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ",?"); }       // 10000 → 10,?000
+  var RE = new RegExp("(^|[^\\d.,])(" + pat(fromLo) + "|" + pat(fromHi) + ")(?![\\d.]|,\\d)", "g"), TEST = new RegExp(pat(fromLo) + "|" + pat(fromHi));
+  function swapNum(str){ return str.replace(RE, function(m, a, b){ var v = map[b.replace(/,/g, "")]; n++; return a + (/,/.test(b) ? won(v) : String(v)); }); }
   sheet.eachRow({ includeEmpty: false }, function(row, r){
     row.eachCell({ includeEmpty: false }, function(cell){
       if (cell.isMerged && cell.master && cell.master.address !== cell.address) return;   // 합친 셀은 첫 칸만 (두 번 바뀌지 않게)
       var v = cell.value;
-      if (v && typeof v === "object" && typeof v.formula === "string" && /10000|20000/.test(v.formula)) {
+      if (v && typeof v === "object" && typeof v.formula === "string" && TEST.test(v.formula)) {
         cell.value = { formula: swapNum(v.formula) };              // 계산값은 엑셀이 다시 계산
-      } else if (r <= headUpTo && typeof v === "string" && /10,?000|20,?000/.test(v)) {
+      } else if (r <= headUpTo && typeof v === "string" && TEST.test(v)) {
         cell.value = swapNum(v);
-      } else if (r <= headUpTo && (v === 10000 || v === 20000)) {
-        cell.value = map[String(v)]; n++;
+      } else if (r <= headUpTo && (v === fromLo || v === fromHi)) {
+        cell.value = map[v]; n++;
       } else if (v && typeof v === "object" && v.richText && r <= headUpTo) {
         var t = v.richText.map(function(x){ return x.text; }).join("");
-        if (/10,?000|20,?000/.test(t)) cell.value = swapNum(t);
+        if (TEST.test(t)) cell.value = swapNum(t);
       }
     });
   });
@@ -1051,7 +1162,7 @@ function fillTemplate(buf, rows, L, meta){
       return false;
     }
     retitle(ws, Math.max(1, L.head - 1));
-    retier(ws, L.head + 1);                     // 단가가 바뀐 달이면 머리글 금액·지급액 수식도
+    retier(ws, L.head + 1, L.tLo, L.tHi);       // 지난달 단가 → 이번 달 단가 (머리글 금액·지급액 수식)
     // 부서명은 화면에서 바꾸셨을 때만 덮어씁니다
     if (meta.dept && meta.dept !== meta.tplDept){
       var t2 = ws.getCell(2,1);
@@ -1118,7 +1229,7 @@ function fillTemplate(buf, rows, L, meta){
 
     if (w2){
       retitle(w2, 4);
-      retier(w2, 8);
+      retier(w2, 8, L.tLo, L.tHi);
 
       /* 요약 머리글에서 '순번·성명·일수' 열을 찾습니다.
          일수가 수식이 아니라 값으로 적힌 파일도 있어서, 그런 경우 직접 채웁니다. */
@@ -1480,6 +1591,7 @@ function render(){
       document.body.appendChild(a); a.click();
       setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 1500);
       b.disabled = false; b.textContent = "엑셀로 내려받기";
+      verifyBook(buf).then(showVerify).catch(function(ve){ showVerify({ people: 0, bad: [], probs: ["검산을 하지 못했습니다: " + (ve && ve.message || ve)], sheet: "" }); });
       var sumMsg = "";
       if (SUMFIX.length) sumMsg += "요약 시트 성명을 본표 명단에 맞춰 고쳤습니다 (" + SUMFIX.length + "명)\n\n" + SUMFIX.join("\n") + "\n\n";
       if (SUMMISS.length) sumMsg += "요약 시트에 줄이 없어 넣지 못한 사람이 있습니다. 요약 시트에 줄을 늘려 직접 넣어 주세요.\n\n" + SUMMISS.join("\n");
