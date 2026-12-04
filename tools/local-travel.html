@@ -942,6 +942,55 @@ function attachSheets(wb){
   return step.then(function(){ return wb; });
 }
 
+/* 금액이 칸보다 길어 「###」으로 보이지 않게: 금액 칸(지급액·요약 금액) 너비를 그 달 합계가 들어갈 만큼 넓힘.
+   칸을 줄이지는 않음 (지난달 파일 서식 그대로 두고, 모자랄 때만 넓힘) */
+function fitMoney(wb){
+  var len = won(META && META.total || 0).length;            // 예: 1,230,000 → 9글자
+  var need = Math.max(8, len + 3);                          // 회계 서식 앞뒤 여백
+  function widen(ws, col){ var c = ws.getColumn(col); if (!c.width || c.width < need) c.width = need; }
+  var main = TPL && TPL.sheet ? TPL.sheet : "일반여비";
+  wb.worksheets.forEach(function(ws){
+    var cols = {}, isMain = ws.name === main;
+    ws.eachRow({ includeEmpty: false }, function(row){
+      row.eachCell({ includeEmpty: false }, function(cell, cn){
+        var v = cell.value, f = v && typeof v === "object" && typeof v.formula === "string" ? v.formula : "";
+        // 금액이 나오는 칸: 단가를 곱하는 수식, 시트를 넘나드는 금액 수식, 큰 숫자
+        if (/\*\s*\$?[A-Z]+\$?\d+|\*\s*\d{4,}|\d{4,}\s*\*/.test(f) || (typeof v === "number" && v >= 1000) ||
+            (f && !isMain && !cell.isMerged)) cols[cn] = true;          // 요약 시트는 수식 칸이 모두 금액·일수 (본표는 인쇄 폭 때문에 지급액만)
+      });
+    });
+    Object.keys(cols).forEach(function(cn){ widen(ws, +cn); });
+  });
+  return wb;
+}
+
+/* 모든 시트: 숫자·날짜가 칸보다 길면 엑셀이 「###」으로 보여 줌 → 그 열을 값이 들어갈 만큼만 넓힘 (글자는 넘쳐 보여서 해당 없음) */
+function fitNumbers(wb){
+  wb.worksheets.forEach(function(ws){
+    var need = {};
+    ws.eachRow({ includeEmpty: false }, function(row){
+      row.eachCell({ includeEmpty: false }, function(cell, cn){
+        if (cell.isMerged) return;                                   // 여러 칸에 걸친 값은 제외
+        var v = cell.value, n = 0;
+        if (v && typeof v === "object" && v.result !== undefined) v = v.result;
+        if (typeof v === "number") {
+          var fmt = String(cell.numFmt || "");
+          n = (/#,##0|,/.test(fmt) || Math.abs(v) >= 10000 ? won(Math.round(v)) : String(Math.round(v * 100) / 100)).length;
+        } else if (v instanceof Date) n = 10;                       // 2026-12-04
+        else return;
+        var font = (cell.font && cell.font.size) || 11;
+        n = n * font / 11 + 2.5;
+        if (!need[cn] || n > need[cn]) need[cn] = n;
+      });
+    });
+    Object.keys(need).forEach(function(cn){
+      var c = ws.getColumn(+cn), w = c.width || 8.43;
+      if (w < need[cn]) c.width = Math.ceil(need[cn] * 10) / 10;
+    });
+  });
+  return wb;
+}
+
 /* 단가가 10,000·20,000원이 아닌 달: 시트의 머리글 금액 글자, 머리글 숫자 칸, 수식 속 10000·20000을 이번 단가로
    (한꺼번에 바꿔서 10,000→5,000 뒤에 20,000→10,000이 다시 바뀌는 일이 없음) */
 function retier(sheet, headUpTo){
@@ -1276,6 +1325,7 @@ function render(){
   var half = 0, full = 0;
   ROWS.forEach(function(p){ half += p.half.length; full += p.full.length; });
   var calc = half*TIER.lo + full*TIER.hi;
+  META.total = calc;
 
   var h = '<div class="card">';
 
@@ -1421,7 +1471,7 @@ function render(){
     var base = (TPL && TPL_BUF)
       ? fillTemplate(TPL_BUF.slice(0), ROWS, TPL, META)
       : Promise.resolve(makeWorkbook(ROWS, META));
-    var job = base.then(attachSheets).then(function(w){ return w.xlsx.writeBuffer(); });
+    var job = base.then(fitMoney).then(attachSheets).then(fitNumbers).then(function(w){ return w.xlsx.writeBuffer(); });
     job.then(function(buf){
       var blob = new Blob([buf], {type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
       var a = document.createElement("a");
