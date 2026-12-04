@@ -415,7 +415,7 @@ function readTarget(grid){
       months[d.getFullYear()+"-"+pad(d.getMonth()+1)] = 1;
       trips.push({
         row: i+1, name: nm, date: d, day: d.getDate(),
-        unit: unit, amt: amt/days,
+        unit: unit, amt: amt/days, span: days, rowAmt: amt, k: k,
         kind: c.kind>=0 ? String(g[c.kind]||"").trim() : "",
         car: c.car>=0 ? norm(g[c.car]) : "",
         no: first
@@ -556,8 +556,9 @@ function readRoster(wb){
    예산이 모자라 단가를 낮춘 달(예: 5,000원·10,000원)도 있어, 대상목록의 하루 금액에서 두 단가를 찾습니다. */
 var TIER = { lo: 10000, hi: 20000, user: false };
 function detectTier(trips){
-  var cnt = {};
-  trips.forEach(function(t){ cnt[t.unit] = (cnt[t.unit] || 0) + 1; });
+  var cnt = {}, one = trips.filter(function(t){ return t.span === 1; });
+  var use = new Set(one.map(function(t){ return t.unit; })).size >= 2 ? one : trips;   // 여러 날 출장은 반액 등으로 하루 금액이 단가와 다를 수 있음
+  use.forEach(function(t){ cnt[t.unit] = (cnt[t.unit] || 0) + 1; });
   var u = Object.keys(cnt).map(Number).filter(function(v){ return v > 0; });
   if (!u.length || u.every(function(v){ return v === 10000 || v === 20000; })) return { lo: 10000, hi: 20000 };
   u.sort(function(a, b){ return cnt[b] - cnt[a]; });
@@ -566,17 +567,31 @@ function detectTier(trips){
   return { lo: top[0], hi: top[1] };
 }
 function won(n){ return Number(n).toLocaleString(); }
-function oddTrips(){ return T1 ? T1.trips.filter(function(t){ return t.unit !== TIER.lo && t.unit !== TIER.hi; }) : []; }
+var ODD = [], SPLIT = [];          // 단가로 나누지 못한 출장 / 여러 날을 단가 조합으로 나눈 출장
+function oddTrips(){ return ODD; }
 
 /* ===================== 배치 ===================== */
 function build(target, roster, peopleCount){
-  var byName = {};
-  target.trips.forEach(function(t){
-    var k = t.name || "(이름없음)";
+  var byName = {}, byRow = {}, order = [];
+  ODD = []; SPLIT = [];
+  target.trips.forEach(function(t){ if (!byRow[t.row]) { byRow[t.row] = []; order.push(t.row); } byRow[t.row].push(t); });
+  order.forEach(function(rw){
+    var g = byRow[rw], t0 = g[0], k = t0.name || "(이름없음)";
     if (!byName[k]) byName[k] = { name:k, half:[], full:[], other:[] };
-    if (t.unit === TIER.lo) byName[k].half.push(t.day);
-    else if (t.unit === TIER.hi) byName[k].full.push(t.day);
-    else byName[k].other.push(t);
+    if (t0.unit === TIER.lo) { g.forEach(function(t){ byName[k].half.push(t.day); }); return; }
+    if (t0.unit === TIER.hi) { g.forEach(function(t){ byName[k].full.push(t.day); }); return; }
+    /* 여러 날 출장인데 하루 금액이 단가와 다름 (예: 교육훈련 중간일 반액 → 3일 20,000원)
+       → 높은 단가 a일 + 낮은 단가 b일로 금액이 딱 맞으면 그렇게 나눔. 높은 단가 날은 첫날·마지막 날부터 */
+    var n = g.length, amt = Math.round(t0.rowAmt), a = (amt - n * TIER.lo) / (TIER.hi - TIER.lo);
+    if (n > 1 && a === Math.round(a) && a >= 0 && a <= n) {
+      var idx = []; for (var i = 0, j = n - 1; i <= j; i++, j--) { idx.push(i); if (j !== i) idx.push(j); }
+      var hiSet = {}; idx.slice(0, a).forEach(function(x){ hiSet[x] = 1; });
+      g.forEach(function(t, x){ (hiSet[x] ? byName[k].full : byName[k].half).push(t.day); });
+      SPLIT.push({ name: k, from: g[0].date, to: g[n - 1].date, amt: amt, hi: a, lo: n - a,
+                   hiDays: g.filter(function(t, x){ return hiSet[x]; }).map(function(t){ return t.day; }) });
+      return;
+    }
+    g.forEach(function(t){ byName[k].other.push(t); ODD.push(t); });
   });
 
   var rows = [];
@@ -1285,6 +1300,13 @@ function render(){
        (std ? ' <span style="color:#6b7280">(보통 단가)</span>'
             : '<br>이번 달 대상목록의 하루 금액이 10,000원·20,000원이 아니라 <b>'+won(TIER.lo)+'원·'+won(TIER.hi)+'원</b>으로 나눴습니다'+(TIER.user?' (직접 고침)':'')+'. 내려받는 파일의 머리글 금액과 지급액 수식도 이 단가로 바꿉니다.')+
        '</div>';
+  if (SPLIT.length){
+    h += '<div class="msg info" style="font-size:12.5px"><b>여러 날 출장 '+SPLIT.length+'건은 금액에 맞게 단가를 나눠 넣었습니다</b> (예: 교육훈련 중간일 반액). 맞는지 확인해 주세요.<br>'+
+         SPLIT.slice(0,8).map(function(x){
+           return esc(x.name)+' '+(x.from.getMonth()+1)+'. '+x.from.getDate()+'. ~ '+(x.to.getMonth()+1)+'. '+x.to.getDate()+'. '+won(x.amt)+'원 → '+
+                  won(TIER.hi)+'원 '+x.hi+'일('+x.hiDays.join(', ')+'일) + '+won(TIER.lo)+'원 '+x.lo+'일';
+         }).join('<br>')+(SPLIT.length>8?'<br>외 '+(SPLIT.length-8)+'건':'')+'</div>';
+  }
   var odd = oddTrips();
   if (odd.length){
     h += '<div class="msg warn"><b>'+won(TIER.lo)+'원·'+won(TIER.hi)+'원이 아닌 건이 '+odd.length+'건 있습니다.</b><br>'+
