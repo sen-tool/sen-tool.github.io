@@ -674,44 +674,80 @@ function apiUrl(op, params) {
 
 var RAW_SHOWN = false, LAST07 = false;
 
-function fetchPage(op, params) {
-  var u = apiUrl(op, params);
-  return fetch(u, { method: "GET" })
-    .then(function (r) {
-      return r.text().then(function (t) { return { status: r.status, text: t }; });
-    })
-    .then(function (r) {
-      if (!RAW_SHOWN && r.text.indexOf("ResponseError") >= 0) {
-        RAW_SHOWN = true;                     // 문제가 있을 때만 원문을 보여줍니다
-        log("");
-        log("── 응답 원문 (진단용) ──");
-        log("HTTP " + r.status);
-        log(r.text.slice(0, 700));
-        log("────────────────────────");
-        log("");
-      }
-      try { return JSON.parse(r.text); }
-      catch (e) {
-        throw new Error("응답이 JSON이 아닙니다 (HTTP " + r.status + "):\n" + r.text.slice(0, 400));
-      }
-    });
+function checkRunning() {
+  if (STOP) throw new Error('사용자가 조회를 중지했습니다.');
 }
-
-/* 네트워크가 잠깐 끊겨도 3번까지 다시 시도합니다 (원본 도구와 같은 방식) */
-function fetchWithRetry(op, params, biz) {
-  var tries = 0;
-  function attempt() {
-    tries++;
-    return fetchPage(op, params).catch(function (e) {
-      var net = /Failed to fetch|NetworkError|Load failed/i.test(String(e && e.message));
-      if (net && tries < 3) {
-        log("  " + biz + " 응답 지연, 재시도 " + tries + "/3...");
-        return new Promise(function (r) { setTimeout(r, 3000); }).then(attempt);
-      }
-      throw e;
-    });
+function pageNumber(value) {
+  return (typeof value === 'number' || typeof value === 'string') &&
+    /^\d+$/.test(String(value)) && Number.isSafeInteger(Number(value)) ? Number(value) : -1;
+}
+function retryableError(message) {
+  var error = new Error(message);
+  error.retryable = true;
+  return error;
+}
+function itemsOf(data, params, state) {
+  var resp = data && data.response;
+  var error = data && (data['nkoneps.com.response.ResponseError'] || data.ResponseError ||
+    (data.OpenAPI_ServiceResponse && data.OpenAPI_ServiceResponse.cmmMsgHeader));
+  var header = error ? error.header || error : resp && resp.header;
+  if (error || (header && header.resultCode != null && !['00', '0'].includes(String(header.resultCode)))) {
+    throw new Error('API 오류 ' + (header.resultCode || header.returnReasonCode || '') + ' ' +
+      (header.resultMsg || header.returnAuthMsg || header.errMsg || ''));
   }
-  return attempt();
+  var body = resp && resp.body;
+  if (!header || header.resultCode == null || !body || pageNumber(body.totalCount) < 0)
+    throw retryableError('정상 응답 헤더 또는 전체 건수를 확인할 수 없습니다.');
+  var total = Number(body.totalCount), page = Number(params.pageNo);
+  var size = body.numOfRows == null ? Number(params.numOfRows) : pageNumber(body.numOfRows);
+  if (size < 1 || size > Number(params.numOfRows) ||
+      (body.pageNo != null && pageNumber(body.pageNo) !== page) ||
+      (state.total != null && (total !== state.total || size !== state.size)))
+    throw retryableError('페이지 번호·크기 또는 전체 건수가 일치하지 않습니다.');
+  var items = body.items;
+  if (items && !Array.isArray(items) && typeof items === 'object' && 'item' in items) {
+    items = items.item;
+    if (items && !Array.isArray(items)) items = [items];
+  }
+  if (total === 0 && (items == null || items === '')) items = [];
+  if (!Array.isArray(items) || items.some(function (row) {
+    return !row || typeof row !== 'object' || Array.isArray(row) || !Object.keys(row).length;
+  })) throw retryableError('항목 목록 형식이 잘못되었습니다.');
+  var expected = Math.min(size, total - state.count);
+  if (items.length !== expected)
+    throw retryableError('전체 ' + total + '건 중 이전까지 ' + state.count + '건, 이 페이지 예상 ' + expected + '건 / 수신 ' + items.length + '건');
+  var signature = JSON.stringify(items);
+  if (state.pages.has(signature)) throw retryableError('이미 받은 페이지가 반복되었습니다.');
+  state.pages.add(signature);
+  state.total = total;
+  state.size = size;
+  state.count += items.length;
+  return { items: items, total: total };
+}
+async function readPage(url, params, state, label, maxAttempts, delay) {
+  for (var attempt = 1; ; attempt++) {
+    checkRunning();
+    try {
+      var response = await fetch(url);
+      checkRunning();
+      if (!response.ok) {
+        var message = 'HTTP ' + response.status;
+        if ([408, 429].includes(response.status) || response.status >= 500) throw retryableError(message);
+        throw new Error(message);
+      }
+      var data = await response.json();
+      checkRunning();
+      return itemsOf(data, params, state);
+    } catch (error) {
+      checkRunning();
+      var retry = error.retryable || error instanceof SyntaxError || error instanceof TypeError;
+      var where = label + ' ' + params.inqryBgnDate + '~' + params.inqryEndDate + ' ' + params.pageNo + '페이지';
+      if (!retry || attempt >= maxAttempts)
+        throw new Error(where + ' (' + attempt + '회 시도): ' + error.message);
+      log(where + ' 재시도 (' + attempt + '/' + maxAttempts + ')');
+      await new Promise(function (resolve) { setTimeout(resolve, delay * attempt); });
+    }
+  }
 }
 
 /* 조달청 계약정보는 한 번에 7일까지만 조회됩니다 (2026.11~, 넘으면 「입력범위값 초과」 07).
@@ -723,61 +759,26 @@ function fetchOne(key, inst, begin, end, biz, cfg) {
   if (parts.length <= 1) return fetchWeek(key, inst, begin, end, biz, cfg);
   var all = [], i = 0;
   function nx() {
-    if (STOP || i >= parts.length) return Promise.resolve(all);
+    checkRunning();
+    if (i >= parts.length) return Promise.resolve(all);
     var p = parts[i++];
     return fetchWeek(key, inst, p[0], p[1], biz, cfg).then(function (rs) { all = all.concat(rs); return new Promise(function (r) { setTimeout(r, 200); }); }).then(nx);
   }
   return nx();
 }
 function fetchWeek(key, inst, begin, end, biz, cfg) {
-  var rows = [], page = 1;
+  var rows = [], page = 1, state = { count: 0, pages: new Set() };
 
   function step() {
-    if (STOP) return Promise.resolve(rows);
+    checkRunning();
     var params = {
       serviceKey: key, type: "json", inqryDiv: "1",
       inqryBgnDate: begin, inqryEndDate: end,
       insttDivCd: DIVCD, insttCd: inst,
       pageNo: String(page), numOfRows: NROWS
     };
-    return fetchWithRetry(cfg.op, params, biz).then(function (data) {
-      var resp = (data && data.response) || {};
-      var header = resp.header || {};
-
-      // 응답 구조가 예상과 다른 경우 (오류가 최상위에 오는 경우 등)
-      if (!resp.header && !resp.body) {
-        // 조달청이 자체 형식으로 오류를 돌려주는 경우
-        var errObj = data && (data["nkoneps.com.response.ResponseError"] || data.ResponseError);
-        var eh = (errObj && errObj.header) || {};
-        if (eh.resultCode) {
-          log("  [" + biz + "] 조달청 오류 " + eh.resultCode + " : " + (eh.resultMsg || ""));
-          if (String(eh.resultCode) === "07") LAST07 = true;
-          return rows;
-        }
-        var top = data && (data.resultMsg || data.errMsg || data.returnAuthMsg ||
-                           (data.cmmMsgHeader && data.cmmMsgHeader.returnAuthMsg));
-        log("  [" + biz + "] 응답 구조가 예상과 다릅니다" + (top ? " : " + top : ""));
-        log("     " + JSON.stringify(data).slice(0, 300));
-        return rows;
-      }
-
-      if (header.resultCode && ["00","0"].indexOf(String(header.resultCode)) < 0) {
-        log("  [" + biz + "] API오류 " + header.resultCode + " : " + (header.resultMsg || ""));
-        return rows;
-      }
-
-      var body = resp.body || {};
-      var total = parseInt(body.totalCount || 0, 10) || 0;
-      var items = body.items || [];
-      if (items && !Array.isArray(items)) items = items.item || [];
-      if (items && !Array.isArray(items)) items = [items];
-
-      if (!items.length) {
-        log("  [" + biz + "] 자료 없음 (totalCount " + total +
-            ", resultCode " + (header.resultCode == null ? "없음" : header.resultCode) + ")");
-        return rows;
-      }
-
+    return readPage(apiUrl(cfg.op, params), params, state, biz, 3, 3000).then(function (result) {
+      var items = result.items, total = result.total;
       items.forEach(function (it) {
         var c = parseCorp(it.corpList || "");
         var name = it[cfg.nameField] || it.cnstwkNm || it.cntrctNm || "";
@@ -803,7 +804,7 @@ function fetchWeek(key, inst, begin, end, biz, cfg) {
       });
 
       log("  [" + biz + "] " + rows.length + "건 누적 / 전체 " + total);
-      if (rows.length >= total || items.length < parseInt(NROWS, 10)) return rows;
+      if (rows.length === total) return rows;
       page += 1;
       return new Promise(function (r) { setTimeout(r, 300); }).then(step);
     });
@@ -823,16 +824,13 @@ function fetchAll(key, inst, begin, end, bizList) {
 
   var i = 0;
   function next() {
-    if (STOP || i >= jobs.length) return Promise.resolve(all);
+    checkRunning();
+    if (i >= jobs.length) return Promise.resolve(all);
     var j = jobs[i++];
     if (segs.length > 1 && j[2] === bizList[0]) log("──[ " + j[0] + " ~ " + j[1] + " ]──");
     log("[" + j[2] + "] 조회 중...");
     return fetchOne(key, inst, j[0], j[1], j[2], OPERATIONS[j[2]])
       .then(function (rs) { all = all.concat(rs); })
-      .catch(function (e) {                       // 한 구간이 막혀도 나머지는 계속
-        FAILED.push(j[0] + "~" + j[1] + " " + j[2]);
-        log("  [" + j[2] + "] 실패: " + (e && e.message ? e.message.slice(0, 120) : e));
-      })
       .then(next);
   }
   return next();
@@ -893,6 +891,7 @@ function saveWorkbook(wb, name) {
 
 /* ===================== 화면 ===================== */
 el("run").onclick = function () {
+  if (QBUSY) return;
   var key = el("key").value.trim();
   var inst = el("inst").value.trim();
   var begin = el("begin").value.trim();
@@ -1187,7 +1186,8 @@ function qFetch(key, inst, begin, end, bizList, onStep) {
   var i = 0, fetched = 0;
   function cacheKey(j) { return inst + "|" + DIVCD + "|" + j[0].slice(0, 6) + "|" + j[2]; }
   function next() {
-    if (STOP || i >= jobs.length) return Promise.resolve({ rows: dedup(all), fetched: fetched, failed: FAILED.slice() });
+    checkRunning();
+    if (i >= jobs.length) return Promise.resolve({ rows: dedup(all), fetched: fetched, failed: FAILED.slice() });
     var j = jobs[i++], k = cacheKey(j);
     // 이번 달처럼 아직 끝나지 않은 달은 기억해 둔 자료를 쓰지 않음
     var monthDone = j[1].slice(0, 6) < ymd(new Date()).slice(0, 6);
@@ -1202,7 +1202,6 @@ function qFetch(key, inst, begin, end, bizList, onStep) {
         if (monthDone) QCACHE[k] = rs;
         all = all.concat(rs.filter(function (r) { return !qD8(r) || (qD8(r) >= j[0] && qD8(r) <= j[1]); }));
       })
-      .catch(function (e) { FAILED.push(j[0] + "~" + j[1] + " " + j[2]); log("  [" + j[2] + "] 실패: " + (e && e.message ? e.message.slice(0, 120) : e)); })
       .then(next);
   }
   return next();
@@ -1303,7 +1302,7 @@ function qAnswer(c, rows, meta) {
 
 function qAsk(q) {
   q = String(q || "").trim();
-  if (!q || QBUSY) return;
+  if (!q || QBUSY || el("run").disabled) return;
   var key = el("key").value.trim(), inst = el("inst").value.trim();
   var qa = el("qa");
   qa.insertAdjacentHTML("beforeend", '<div class="qme">' + esc(q) + '</div>');
@@ -1333,7 +1332,7 @@ function qAsk(q) {
     box.innerHTML = '기간이 너무 깁니다 (' + months + '개월 × ' + bizList.length + '종류). 조달청은 한 달씩만 조회할 수 있어 오래 걸립니다. 3년 안쪽으로 줄이거나 종류(공사·용역 등)를 말해 주세요.';
     return;
   }
-  QBUSY = true; el("qgo").disabled = true;
+  QLAST = null; QBUSY = true; el("qgo").disabled = true;
   box.innerHTML = '<div class="lead" id="qprog">조회하는 중…</div><details><summary>진행 기록</summary><pre class="log"></pre></details>';
   QLOG = box.querySelector("pre.log");
   INST_NAME = orgNameOf(inst) || INST_NAME;
