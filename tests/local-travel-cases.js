@@ -1,0 +1,103 @@
+async () => {
+  const results = [];
+  async function test(name, body) {
+    try { const result = await body(); results.push({name, pass:true, result}); }
+    catch (e) { results.push({name, pass:false, error:e.message}); }
+  }
+  function equal(actual, expected) {
+    if (JSON.stringify(actual) !== JSON.stringify(expected))
+      throw Error(JSON.stringify({actual, expected}));
+  }
+  const meta = {year:'2026',month:12,dept:'시험부'};
+  const normal = [[3,3,10000],[7,7,20000]];
+  function prepare(items, rates, roster) {
+    TPL = null;
+    const date = d => '2026-12-'+String(d).padStart(2,'0');
+    const grid = [['여비번호','출장자','시작일자','종료일자','지급액'],
+      ...items.map(([from,to,amt,name='가상인'],i)=>[i+1,name,date(from),date(to),amt])];
+    T1 = readTarget(grid);
+    TIER = rates || detectTier(T1.trips);
+    return build(T1,roster,0);
+  }
+  async function check(wb, expectedMessages=[]) {
+    const result = await verifyBook(await wb.xlsx.writeBuffer());
+    const messages = [...result.bad.flatMap(b=>b.msg),...result.probs];
+    if (!expectedMessages.length) equal(messages,[]);
+    for (const pattern of expectedMessages)
+      if (!messages.some(msg=>pattern.test(msg))) throw Error(JSON.stringify(result));
+    return result;
+  }
+  const single = (n,amount) => Array.from({length:n},()=>[3,3,amount]);
+  for (const [name,items,rates,half,full] of [
+    ['정상 서로 다른 날짜',normal,null,[3],[7]],
+    ['저단가 2건',single(2,10000),null,[],[3]],
+    ['감액 단가 2건',single(2,5000),null,[],[3]],
+    ['저단가 3건',single(3,10000),null,[3],[3]],
+    ['저단가 4건',single(4,10000),null,[],[3,3]],
+    ['같은 날 저단가 2건과 고단가 1건',[...single(2,10000),[3,3,20000]],null,[],[3,3]],
+    ['2배가 아닌 단가',[...single(2,10000),[7,7,15000]],null,[3,3],[7]],
+    ['여러 날 양끝 고단가',[[3,5,50000]],{lo:10000,hi:20000},[4],[3,5]],
+    ['여러 날 중간일과 단일 출장 중복',[[3,5,50000],[4,4,10000]],{lo:10000,hi:20000},[],[3,4,5]]
+  ]) await test(name, async()=>{
+    const rows = prepare(items,rates);
+    equal([rows[0].half,rows[0].full],[half,full]);
+    return check(makeWorkbook(rows,meta));
+  });
+  async function mutate(name, change, expected, items=normal, rates=null, roster=null) {
+    await test(name,async()=>{
+      const wb=makeWorkbook(prepare(items,rates,roster),meta);
+      change(wb.getWorksheet('일반여비'));
+      return check(wb,expected);
+    });
+  }
+  await mutate('3일·7일 단가 교환',ws=>{
+    ws.getCell('D5').value=7; ws.getCell('W5').value=3;
+  },[/3일 단가/,/7일 단가/]);
+  await mutate('여러 날 배분 날짜 교환',ws=>{
+    ws.getCell('D5').value=3; ws.getCell('W5').value=4;
+  },[/3일 단가/,/4일 단가/],[[3,5,50000]],{lo:10000,hi:20000});
+  await mutate('동명이인 명단 두 줄',()=>{},[/동명이인/],normal,null,
+    [1,2].map(no=>({no,name:'가상인',rank:'시험직'})));
+  for (const [name,formula,expected] of [
+    ['수식 항 순서·절대참조','20000*$AT$5+$V5*10000',[]],
+    ['식 전체 괄호','(V5*10000+AT5*20000)',[]],
+    ['다른 행 참조','V6*10000+AT6*20000',[/수식/]],
+    ['추가 상수','V5*10000+AT5*20000+1',[/수식/]],
+    ['감산 연산','V5*10000-AT5*20000',[/수식/]],
+    ['배율 뒤바뀜','V5*20000+AT5*10000',[/수식/]],
+    ['지원 밖 수식','IF(V5>0,30000,0)',[/수식/]]
+  ]) await mutate(name,ws=>{ws.getCell('AU5').value={formula};},expected);
+  await test('서로 다른 사람의 같은 날',async()=>{
+    const rows=prepare([[3,3,10000,'가상가'],[3,3,10000,'가상나']]);
+    equal(rows.map(r=>[r.half,r.full]),[[[3],[]],[[3],[]]]);
+    return check(makeWorkbook(rows,meta));
+  });
+  await mutate('지난달 단가 머리글 잔존',ws=>{
+    ws.getCell('D3').value='5,000원'; ws.getCell('W3').value='10,000원';
+  },[/머리글 단가/]);
+  await mutate('병합 전 배치로 다시 펼침',ws=>{
+    ws.getCell('W5').value=null; ws.getCell('D5').value=3; ws.getCell('E5').value=3;
+  },[/대상목록에 없는 날짜/],single(2,10000));
+  await mutate('출장 날짜 누락',ws=>{ws.getCell('D5').value=null;},[/없는 출장일/,/지급액/]);
+  await mutate('구간 수식 밖 날짜',ws=>{ws.getCell('V5').value={formula:'COUNT(E5:U5)'};},[/세지 않는/]);
+  await mutate('배분 불가능',()=>{},[/없는 출장일/,/지급액/],[[3,5,43000]],{lo:10000,hi:20000});
+  for (const [from,to] of [[[5000,10000],[10000,20000]],[[10000,20000],[5000,10000]]])
+    await test('지난달 양식 '+from.join('/')+' → '+to.join('/'), async()=>{
+      function items(rates){return [[3,3,rates[0]],[7,7,rates[1]]];}
+      const old=makeWorkbook(prepare(items(from)),{...meta,month:11});
+      const bytes=await old.xlsx.writeBuffer();
+      const layout=readLayout(XLSX.read(new Uint8Array(bytes),{type:'array'}));
+      equal([layout.tLo,layout.tHi],from);
+      const rows=prepare(items(to),null,layout.roster);
+      equal([TIER.lo,TIER.hi],to);
+      TPL=layout;
+      const wb=await fillTemplate(bytes,rows,layout,meta);
+      const main=wb.getWorksheet(layout.sheet), summary=wb.worksheets[1];
+      equal([summary.getCell('D4').value,summary.getCell('F4').value],to);
+      const current=readLayout(XLSX.read(new Uint8Array(await wb.xlsx.writeBuffer()),{type:'array'}),layout.sheet);
+      equal([current.tLo,current.tHi],to);
+      equal(main.getCell('AU5').formula,'(V5*'+to[0]+')+(AT5*'+to[1]+')');
+      return check(wb);
+    });
+  return results;
+}
