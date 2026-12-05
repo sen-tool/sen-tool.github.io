@@ -512,7 +512,7 @@ function parseLayout(g){
     halfFrom: halfStart+1, halfTo: halfDays, halfDays: halfDays+1,
     fullFrom: fullStart+1, fullTo: fullDays, fullDays: fullDays+1,
     cPay: cPay>=0?cPay+1:0, tLo: tLo || 10000, tHi: tHi || 20000,   // 지난달 파일의 단가 (머리글 금액)
-    first: first+1, last: last+1, roster: roster
+    hasRateHeaders: money.length >= 2, first: first+1, last: last+1, roster: roster
   };
 }
 
@@ -599,7 +599,7 @@ function build(target, roster, peopleCount){
       var idx = []; for (var i = 0, j = n - 1; i <= j; i++, j--) { idx.push(i); if (j !== i) idx.push(j); }
       var hiSet = {}; idx.slice(0, a).forEach(function(x){ hiSet[x] = 1; });
       g.forEach(function(t, x){ (hiSet[x] ? byName[k].full : byName[k].half).push(t.day); });
-      SPLIT.push({ name: k, from: g[0].date, to: g[n - 1].date, amt: amt, hi: a, lo: n - a,
+      SPLIT.push({ row: rw, name: k, from: g[0].date, to: g[n - 1].date, amt: amt, hi: a, lo: n - a,
                    hiDays: g.filter(function(t, x){ return hiSet[x]; }).map(function(t){ return t.day; }) });
       return;
     }
@@ -986,7 +986,7 @@ function verifyBook2(buf, wbE){
     var x = ws[XLSX.utils.encode_cell({ r: r - 1, c: c - 1 })] || null;
     var e = wsE ? wsE.getCell(r, c).value : null;
     if (e && typeof e === "object" && typeof e.formula === "string") { x = x ? Object.assign({}, x) : {}; x.f = e.formula; }
-    else if (e && typeof e === "object" && typeof e.sharedFormula === "string") { x = x ? Object.assign({}, x) : {}; x.f = e.sharedFormula; }
+    else if (e && typeof e === "object" && typeof e.sharedFormula === "string") { x = x ? Object.assign({}, x) : {}; x.f = wsE.getCell(r, c).formula; }
     return x;
   }
   function val(r, c){ var x = cell(r, c); return x ? x.v : null; }
@@ -996,39 +996,73 @@ function verifyBook2(buf, wbE){
     var x = cell(r, daysCol), m = x && x.f && String(x.f).match(/\(\s*\$?([A-Z]+)\$?\d+\s*:\s*\$?([A-Z]+)\$?\d+\s*\)/);
     return m ? [colNo(m[1]), colNo(m[2])] : [from, to];
   }
-  var got = {}, probs = [];
+  // 생성 양식의 두 곱셈항 전체를 확인한다. 다른 수식은 금액 확인 보류.
+  function checkedPay(formula, row, hc, fc){
+    var lo = colOf(L2.halfDays), hi = colOf(L2.fullDays);
+    var rates = Object.create(null);
+    // 식 전체를 감싼 괄호만 벗긴다. 곱셈항별 괄호는 아래에서 따로 처리한다.
+    var expr = String(formula).trim();
+    while (expr.startsWith("(") && expr.endsWith(")")){
+      var depth = 0, end = 0;
+      for (; end < expr.length; end++){
+        if (expr[end] === "(") depth++;
+        if (expr[end] === ")") depth--;
+        if (depth === 0) break;
+      }
+      if (end !== expr.length - 1) break;
+      expr = expr.slice(1, -1).trim();
+    }
+    var terms = expr.split("+");
+    if (terms.length !== 2) return null;
+    for (var i = 0; i < terms.length; i++){
+      var term = terms[i].trim();
+      if (term.startsWith("(") && term.endsWith(")")) term = term.slice(1, -1).trim();
+      var parts = term.split("*").map(function(p){ return p.trim(); });
+      if (parts.length !== 2) return null;
+      if (/^\d+$/.test(parts[0])) parts.reverse();
+      var ref = /^\$?([A-Z]+)\$?(\d+)$/i.exec(parts[0]);
+      if (!ref || +ref[2] !== row || !/^\d+$/.test(parts[1])) return null;
+      rates[ref[1].toUpperCase()] = +parts[1];
+    }
+    if (rates[lo] !== TIER.lo || rates[hi] !== TIER.hi) return null;
+    return hc * rates[lo] + fc * rates[hi];
+  }
+  var got = Object.create(null), probs = [];
+  if (L2.hasRateHeaders && (L2.tLo !== TIER.lo || L2.tHi !== TIER.hi))
+    probs.push("본표 머리글 단가가 이번 달 설정과 다름: " + won(L2.tLo) + "원 / " + won(L2.tHi) + "원");
   for (var r = L2.first; r <= L2.last; r++){
     var nm = norm(val(r, L2.cName)), hr = counted(r, L2.halfDays, L2.halfFrom, L2.halfTo), fr = counted(r, L2.fullDays, L2.fullFrom, L2.fullTo);
-    var days = [], hc = 0, fc = 0, outside = [];
+    var daily = Object.create(null), days = [], hc = 0, fc = 0, outside = [];
     for (var c = L2.halfFrom; c <= L2.fullTo; c++){
       if (c === L2.halfDays) continue;
       var v = val(r, c); if (v === null || v === undefined || v === "") continue;
       var d = +v; if (!(d >= 1 && d <= 31)) continue;
       days.push(d);
+      var rate = c <= L2.halfTo ? TIER.lo : TIER.hi;
+      daily[d] = (daily[d] || 0) + rate;
       if (c >= hr[0] && c <= hr[1]) hc++; else if (c >= fr[0] && c <= fr[1]) fc++; else outside.push(d);
     }
     if (!nm){ if (days.length) probs.push((r) + "행: 이름 없이 날짜가 적혀 있음"); continue; }
     // 지급액 수식에서 「일수 칸 × 단가」를 찾아 계산
     var pf = L2.cPay ? cell(r, L2.cPay) : null, pay = null;
     if (pf && pf.f){
-      var f = String(pf.f).replace(/\$/g, ""), sum = 0, ok = false, mm, re1 = /([A-Z]+)(\d+)\s*\*\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*\*\s*([A-Z]+)(\d+)/g;
-      while ((mm = re1.exec(f))){
-        var col = colNo(mm[1] || mm[5]), mult = +(mm[3] || mm[4]);
-        var cnt = col === L2.halfDays ? hc : col === L2.fullDays ? fc : null;
-        if (cnt === null) { ok = false; break; }
-        sum += cnt * mult; ok = true;
-      }
-      if (ok) pay = sum;
+      pay = checkedPay(pf.f, r, hc, fc);
     } else if (pf && typeof pf.v === "number") pay = pf.v;
-    if (!got[nm]) got[nm] = { days: [], pay: 0, payOk: true, outside: [] };
+    if (got[nm]) probs.push(r + "행: 같은 성명 " + nm + " — 동명이인 여부와 개인별 내역 확인 필요");
+    else got[nm] = { days: [], daily: Object.create(null), pay: 0, payOk: true, outside: [] };
+    Object.keys(daily).forEach(function(d){ got[nm].daily[d] = (got[nm].daily[d] || 0) + daily[d]; });
     got[nm].days = got[nm].days.concat(days); got[nm].outside = got[nm].outside.concat(outside);
     if (pay === null) got[nm].payOk = false; else got[nm].pay += pay;
   }
   // 대상목록 원본
-  var want = {};
+  var want = Object.create(null), splitByRow = new Map();
+  SPLIT.forEach(function(s){ splitByRow.set(Number(s.row), new Set(s.hiDays)); });
   T1.trips.forEach(function(t){
     var k = norm(t.name) || "(이름없음)";
-    if (!want[k]) want[k] = { days: [], amt: 0 };
+    if (!want[k]) want[k] = { days: [], daily: Object.create(null), amt: 0 };
+    var hiDays = splitByRow.get(t.row);
+    var amount = hiDays ? (hiDays.has(t.day) ? TIER.hi : TIER.lo) : t.amt;
+    want[k].daily[t.day] = (want[k].daily[t.day] || 0) + amount;
     want[k].days.push(t.day); want[k].amt += t.amt;
   });
   MERGED.forEach(function(x){ var w = want[norm(x.name)]; if (w){ var i = w.days.indexOf(x.day); if (i >= 0) w.days.splice(i, 1); } });   // 같은 날 2건 → 1건으로 합친 것
@@ -1043,8 +1077,13 @@ function verifyBook2(buf, wbE){
     Object.keys(mg).forEach(function(d){ for (var i = (mw[d] || 0); i < mg[d]; i++) extra.push(+d); });
     if (miss.length) msg.push("표에 없는 출장일: " + miss.sort(function(a,b){return a-b;}).join(", ") + "일");
     if (extra.length) msg.push("대상목록에 없는 날짜가 표에 있음: " + extra.sort(function(a,b){return a-b;}).join(", ") + "일");
+    Object.keys(w.daily).forEach(function(d){
+      // 날짜 건수가 맞아도 날짜별 금액이 다르면 단가 배치가 다르다.
+      if (mw[d] === mg[d] && w.daily[d] !== g.daily[d])
+        msg.push(d + "일 단가 배치 불일치: 예상 " + won(w.daily[d]) + "원, 표 " + won(g.daily[d]) + "원");
+    });
     if (g.outside.length) msg.push("일수 수식이 세지 않는 칸에 적힌 날짜: " + g.outside.join(", ") + "일 (일수·지급액에 안 들어감)");
-    if (!g.payOk) msg.push("지급액 수식을 읽지 못해 금액은 확인 못 함");
+    if (!g.payOk) msg.push("지급액 수식의 참조·단가·연산 확인 필요");
     else if (Math.round(g.pay) !== Math.round(w.amt)) msg.push("지급액 " + won(Math.round(g.pay)) + "원 ≠ 대상목록 " + won(Math.round(w.amt)) + "원");
     if (msg.length) bad.push({ name: k, msg: msg });
   });
@@ -1057,7 +1096,7 @@ function showVerify(v){
   if (!v.bad.length && !v.probs.length)
     h += '<div class="msg ok"><b>' + v.people + '명 모두 일치합니다.</b> 출장일·일수·지급액이 대상목록과 같습니다.</div>';
   else {
-    h += '<div class="msg err"><b>대상목록과 다른 곳이 ' + (v.bad.length + v.probs.length) + '건 있습니다.</b> (전체 ' + v.people + '명)<br>' +
+    h += '<div class="msg err"><b>대상목록과 다르거나 확인이 필요한 항목이 ' + (v.bad.length + v.probs.length) + '건 있습니다.</b> (전체 ' + v.people + '명)<br>' +
          v.bad.map(function(b){ return '<b>' + esc(b.name) + '</b> — ' + b.msg.map(esc).join(' · '); }).concat(v.probs.map(esc)).join('<br>') + '</div>';
   }
   box.innerHTML = h + '</div>';
