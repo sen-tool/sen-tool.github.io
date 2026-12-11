@@ -575,35 +575,59 @@ var TIER = { lo: 10000, hi: 20000, user: false };
    믿을 만한 단가 쌍 = 높은 단가가 낮은 단가의 2배이거나 두 사람 이상이 같은 쌍.
    한 가지 금액만 있는 사람은 그 금액이 든 쌍 중 사람이 가장 많은 쌍으로. 못 찾으면 대표 단가(TIER) */
 function tierPairs(trips){
+  /* 출장구분으로 낮은/높은 단가를 가림: 4시간 미만·관용차량 → 낮은 단가, 4시간 이상 → 높은 단가.
+     (10,000원처럼 「20,000원 단가의 4시간 미만」인지 「10,000원 단가의 4시간 이상」인지 금액만으로는 모르는 경우) */
+  function side(t){
+    if (/^(Y|예|O|사용)$/i.test(t.car || "")) return "lo";
+    if (/미만/.test(t.kind)) return "lo";
+    if (/이상/.test(t.kind)) return "hi";
+    return "";
+  }
   var P = {};
   trips.forEach(function(t){
     if (t.k) return;                                   // 여러 날 출장은 한 번만
-    var k = t.name || "(이름없음)", p = P[k] || (P[k] = { one: {}, any: {}, days: 0 });
+    var k = t.name || "(이름없음)", p = P[k] || (P[k] = { one: {}, any: {}, lo: {}, hi: {}, days: 0 });
     p.days += t.span;
     var m = t.span === 1 ? p.one : p.any; m[t.unit] = (m[t.unit] || 0) + 1;
+    var sd = t.span === 1 ? side(t) : "";
+    if (sd) p[sd][t.unit] = (p[sd][t.unit] || 0) + 1;
   });
+  function mode(m){ var u = Object.keys(m).map(Number).filter(function(v){ return v > 0; }).sort(function(a, b){ return m[b] - m[a] || b - a; }); return u; }
   var pairs = {}, own = {};
+  function add(k, lo, hi, sure){
+    var key = lo + "/" + hi;
+    own[k] = key; (pairs[key] = pairs[key] || { lo: lo, hi: hi, people: 0, sure: 0, days: 0 }).people++;
+    if (sure) pairs[key].sure++;
+  }
   Object.keys(P).forEach(function(k){
-    var m = Object.keys(P[k].one).length ? P[k].one : P[k].any;
-    var u = Object.keys(m).map(Number).filter(function(v){ return v > 0; }).sort(function(a, b){ return m[b] - m[a] || b - a; });
-    P[k].u = u;
+    var p = P[k], m = Object.keys(p.one).length ? p.one : p.any, u = mode(m), ul = mode(p.lo), uh = mode(p.hi);
+    p.u = u; p.ul = ul; p.uh = uh;
+    if (ul.length && uh.length && uh[0] > ul[0]){
+      // 두 가지 출장구분이 다 있으면 각각 가장 많은 금액 (여러 번 나왔거나 2배 관계면 확실한 쌍)
+      add(k, ul[0], uh[0], uh[0] === ul[0] * 2 || (p.lo[ul[0]] >= 2 && p.hi[uh[0]] >= 2));
+      return;
+    }
+    if (ul.length || uh.length) return;                // 한쪽 구분만 있으면 아래에서 그 쪽 단가가 맞는 쌍으로
     if (u.length >= 2){
-      // 2배 관계인 두 금액을 먼저 (감액된 출장 한두 건 때문에 엉뚱한 쌍이 잡히지 않게), 없으면 가장 많은 두 금액
+      // 출장구분이 없는 파일: 2배 관계인 두 금액을 먼저, 없으면 가장 많은 두 금액
       var pick = null, bestN = 0;
       for (var i = 0; i < u.length; i++) for (var j = 0; j < u.length; j++)
         if (u[j] === u[i] * 2 && m[u[i]] + m[u[j]] > bestN){ bestN = m[u[i]] + m[u[j]]; pick = [u[i], u[j]]; }
       if (!pick) pick = [Math.min(u[0], u[1]), Math.max(u[0], u[1])];
-      var lo = pick[0], hi = pick[1], key = lo + "/" + hi;
-      own[k] = key; (pairs[key] = pairs[key] || { lo: lo, hi: hi, people: 0, days: 0 }).people++;
+      add(k, pick[0], pick[1], pick[1] === pick[0] * 2);
     }
   });
-  var good = Object.keys(pairs).map(function(k){ return pairs[k]; }).filter(function(g){ return g.hi === g.lo * 2 || g.people >= 2; });
+  var good = Object.keys(pairs).map(function(k){ return pairs[k]; }).filter(function(g){ return g.sure || g.people >= 2; });
   var by = {};
   Object.keys(P).forEach(function(k){
-    var o = own[k] && pairs[own[k]];
+    var o = own[k] && pairs[own[k]], p = P[k];
     if (o && good.indexOf(o) >= 0) { by[k] = o; return; }
-    var v = P[k].u[0];
-    var c = good.filter(function(g){ return g.lo === v || g.hi === v; }).sort(function(a, b){ return b.people - a.people; })[0];
+    // 한쪽 구분만 있는 사람: 4시간 미만 금액 v → 낮은 단가가 v인 쌍, 4시간 이상 금액 v → 높은 단가가 v인 쌍
+    var c = null;
+    function most(list){ return list.sort(function(a, b){ return b.people - a.people; })[0] || null; }
+    if (p.ul.length && !p.uh.length) c = most(good.filter(function(g){ return g.lo === p.ul[0]; }));
+    else if (p.uh.length && !p.ul.length) c = most(good.filter(function(g){ return g.hi === p.uh[0]; }));
+    else if (!o){ var v = p.u[0]; c = most(good.filter(function(g){ return g.lo === v || g.hi === v; })); }
     if (c) by[k] = c;
   });
   Object.keys(by).forEach(function(k){ by[k].days += P[k].days; });
@@ -625,14 +649,25 @@ function setPersonTiers(trips, rankOf){
   var names = {}; trips.forEach(function(t){ names[t.name || "(이름없음)"] = 1; });
   Object.keys(names).forEach(function(k){
     var g = grp(tierOf(k)); g.names.push(k);
-    var m = String(rankOf(k) || "").match(/(\d+)\s*급/); if (m) g.grades[m[1]] = 1;
+    var gd = gradeOf(rankOf(k)); if (gd) g.grades[gd] = 1;
   });
   GROUPS = GROUPS.filter(function(g){ return g.main || g.names.length; });
   GROUPS.forEach(function(g){
     var gr = Object.keys(g.grades).sort(function(a, b){ return a - b; });
-    g.label = gr.length ? gr.join("·") + "급" : (g.main ? "" : g.names.slice(0, 2).join("·") + (g.names.length > 2 ? " 외" : ""));
+    g.label = gr.length ? gr.join("·") + "급" : "";
   });
-  if (GROUPS.length > 1 && !GROUPS[0].label) GROUPS[0].label = "그 외";
+  // 직급 이름표는 모든 묶음에 직급이 있고 서로 다를 때만 (아니면 금액만 적고 사람마다 비고에 단가)
+  var labels = GROUPS.map(function(g){ return g.label; });
+  if (labels.some(function(x){ return !x; }) || new Set(labels).size !== labels.length) GROUPS.forEach(function(g){ g.label = ""; });
+}
+/* 직위에서 급수: 「7급」, 또는 주사보(7)·주사(6)·서기보(9)·서기(8)·사무관(5) */
+function gradeOf(rank){
+  var t = String(rank || ""), m = t.match(/(\d+)\s*급/);
+  if (m) return m[1];
+  if (/서기보/.test(t)) return "9"; if (/서기(?!관)/.test(t)) return "8";
+  if (/주사보/.test(t)) return "7"; if (/주사/.test(t)) return "6";
+  if (/사무관/.test(t)) return "5";
+  return "";
 }
 function multiTier(){ return GROUPS.length > 1; }
 /* 머리글에 적을 단가: 「8,000원」 또는 「7급 8,000원 · 8급 6,000원」 (대표 단가가 먼저) */
@@ -641,18 +676,19 @@ function rateList(side){
   return GROUPS.map(function(g){ return (g.label ? g.label + " " : "") + won(g[side]) + "원"; }).join(" · ");
 }
 /* 표 아래에 적는 지급 기준 (직급별 단가가 다를 때만) */
-var BASIS_PREFIX = "※ 직급별 단가";
+var BASIS_PREFIX = "※ 직급별 단가", BASIS_PREFIX2 = "※ 사람별 단가";
 function basisText(){
   if (!multiTier()) return null;
-  return BASIS_PREFIX + " — " + GROUPS.map(function(g){
-    return (g.label || "") + ": 4시간 이상 " + won(g.hi) + "원, 4시간 미만(공용차량) " + won(g.lo) + "원";
-  }).join(" / ") + " (각 사람 지급액은 자기 직급 단가로 계산, 비고에 단가 표시)";
+  var lab = !!GROUPS[0].label;
+  return (lab ? BASIS_PREFIX : BASIS_PREFIX2) + " — " + GROUPS.map(function(g){
+    return (lab ? g.label + ": " : "") + "4시간 이상 " + won(g.hi) + "원, 4시간 미만(공용차량) " + won(g.lo) + "원" + (lab ? "" : " " + g.names.length + "명");
+  }).join(" / ") + (lab ? " (각 사람 지급액은 자기 직급 단가로 계산, 비고에 단가 표시)" : " (각 사람 단가는 비고에 적음)");
 }
 /* 표 아래(합계 줄 다음 줄부터 3줄 안)에 지급 기준을 적음. 지난달에 적은 것은 지움 */
 function putBasis(ws, sumRow, col){
   for (var r = sumRow + 1; r <= sumRow + 3; r++){
     var c = ws.getCell(r, col);
-    if (typeof c.value === "string" && c.value.indexOf(BASIS_PREFIX) === 0) c.value = null;
+    if (typeof c.value === "string" && (c.value.indexOf(BASIS_PREFIX) === 0 || c.value.indexOf(BASIS_PREFIX2) === 0)) c.value = null;
   }
   var t = basisText(); if (!t) return;
   for (var r2 = sumRow + 1; r2 <= sumRow + 3; r2++){
@@ -664,7 +700,8 @@ function putBasis(ws, sumRow, col){
   }
 }
 function rateNote(p){
-  if (!p.lo || (p.lo === TIER.lo && p.hi === TIER.hi)) return null;
+  if (!p.lo || (!multiTier() && p.lo === TIER.lo && p.hi === TIER.hi)) return null;
+  if (!p.name || !(p.half.length || p.full.length)) return null;   // 출장 없는 줄에는 안 적음
   var g = GROUPS.filter(function(x){ return x.lo === p.lo && x.hi === p.hi; })[0];
   return "단가 " + won(p.hi) + "/" + won(p.lo) + "원" + (g && g.label ? " (" + g.label + ")" : "");
 }
@@ -1739,7 +1776,7 @@ function render(){
     h += '<div class="msg warn" style="font-size:12.5px"><b>사람마다 단가가 달라 '+GROUPS.length+'가지 단가로 나눠 계산했습니다</b> (직급별 단가 등). 각 사람 지급액은 자기 단가로 계산하고, '+
          '머리글·비고·표 아래에 단가를 적어 보는 사람이 알 수 있게 합니다.<br>'+
          GROUPS.map(function(g){
-           return '<b>'+esc(g.label||'')+'</b> 4시간 이상 '+won(g.hi)+'원 · 미만 '+won(g.lo)+'원'+(g.main?' (대표 단가, 위 칸)':'')+' — '+
+           return '<b>'+esc(g.label||'단가')+'</b> 4시간 이상 '+won(g.hi)+'원 · 미만 '+won(g.lo)+'원'+(g.main?' (대표 단가, 위 칸)':'')+' — '+
                   g.names.length+'명: '+esc(g.names.slice(0,12).join(', '))+(g.names.length>12?' 외':'');
          }).join('<br>')+'</div>';
   }

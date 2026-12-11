@@ -111,6 +111,24 @@ async () => {
     ws.getCell('AU5').value={formula:'(V5*3000)+(AT5*6000)'};   // 7급 사람을 8급 단가로 계산하면 검산이 잡아야 함
     return check(wb,[/수식/]);
   });
+  await test('출장구분으로 10,000원이 어느 단가인지 가림', async()=>{
+    TPL = null;
+    const date = d => '2026-12-'+String(d).padStart(2,'0');
+    const U='관내(4시간미만)', O='관내(4시간이상)';
+    const items = [['갑',O,3,20000],['갑',U,4,10000],['을',O,3,20000],['병',U,5,10000],['병',U,8,10000],
+      ['정',O,3,10000],['정',U,4,5000],['무',O,3,10000],['무',U,6,5000],['기',O,3,10000],['기',U,9,5000],['경',O,7,10000]];
+    T1 = readTarget([['여비번호','출장구분','출장자','시작일자','종료일자','지급액'], ...items.map(([n,k,d,a],i)=>[i+1,k,n,date(d),date(d),a])]);
+    TIER = detectTier(T1.trips);
+    const rows = build(T1,null,0);
+    const by = Object.fromEntries(rows.map(r=>[r.name,r.hi+'/'+r.lo]));
+    equal([by['갑'],by['을'],by['병'],by['정'],by['무'],by['기'],by['경']],
+      ['20000/10000','20000/10000','20000/10000','10000/5000','10000/5000','10000/5000','10000/5000']);
+    equal(GROUPS.map(g=>[g.label,g.names.length]),[['',4],['',3]]);
+    const wb = makeWorkbook(rows,meta), ws = wb.getWorksheet('일반여비');
+    equal(ws.getCell('W3').value,'4시간 이상(10,000원 · 20,000원/출장일)');
+    equal(rows.filter(r=>r.name==='병').map(r=>noteOf(r)),['단가 20,000/10,000원']);
+    return check(wb);
+  });
   await test('지난달 차액이 남은 양식 → 이번 달 정상 금액', async()=>{
     const old=makeWorkbook(prepare([[3,3,10000],[9,9,6000]],{lo:10000,hi:20000}),{...meta,month:11});
     const bytes=await old.xlsx.writeBuffer();
