@@ -93,6 +93,24 @@ async () => {
     return check(wb);
   });
   await mutate('차액 수식 틀림',ws=>{ws.getCell('AU5').value={formula:'(V5*10000)+(AT5*20000)+(1000)'};},[/지급액/],[[3,5,43000]],{lo:10000,hi:20000});
+  await test('직급별 단가 (8,000/4,000 · 6,000/3,000)', async()=>{
+    TPL = null;
+    const date = d => '2026-12-'+String(d).padStart(2,'0');
+    const items = [['가상가','주무관(7급)',3,8000],['가상가','주무관(7급)',4,4000],['가상나','주무관(8급)',3,6000],['가상나','주무관(8급)',5,3000],['가상다','주무관(8급)',7,6000]];
+    T1 = readTarget([['여비번호','출장자','직위','시작일자','종료일자','지급액'], ...items.map(([n,r,d,a],i)=>[i+1,n,r,date(d),date(d),a])]);
+    TIER = detectTier(T1.trips);
+    const rows = build(T1,null,0);
+    equal([TIER.lo,TIER.hi],[3000,6000]);   // 출장일이 많은 쪽이 대표 단가
+    equal(rows.map(r=>[r.name,r.lo,r.hi]),[['가상가',4000,8000],['가상나',3000,6000],['가상다',3000,6000]]);
+    equal(GROUPS.map(g=>g.label),['8급','7급']);
+    const wb = makeWorkbook(rows,meta), ws = wb.getWorksheet('일반여비');
+    equal([ws.getCell('AU5').formula,ws.getCell('AV5').value],['(V5*4000)+(AT5*8000)','단가 8,000/4,000원 (7급)']);
+    equal(ws.getCell('D3').value,'4시간 미만 또는 공용차량 이용시(8급 3,000원 · 7급 4,000원/출장일)');
+    equal(XLSX.utils.sheet_to_json(XLSX.read(new Uint8Array(await wb.xlsx.writeBuffer()),{type:'array'}).Sheets['일반여비'],{header:1})[8][0].slice(0,8),'※ 직급별 단가');
+    await check(wb);
+    ws.getCell('AU5').value={formula:'(V5*3000)+(AT5*6000)'};   // 7급 사람을 8급 단가로 계산하면 검산이 잡아야 함
+    return check(wb,[/수식/]);
+  });
   await test('지난달 차액이 남은 양식 → 이번 달 정상 금액', async()=>{
     const old=makeWorkbook(prepare([[3,3,10000],[9,9,6000]],{lo:10000,hi:20000}),{...meta,month:11});
     const bytes=await old.xlsx.writeBuffer();
