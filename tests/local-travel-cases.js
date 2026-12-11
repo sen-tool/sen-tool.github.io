@@ -106,7 +106,7 @@ async () => {
     const wb = makeWorkbook(rows,meta), ws = wb.getWorksheet('일반여비');
     equal([ws.getCell('AU5').formula,ws.getCell('AV5').value],['(V5*4000)+(AT5*8000)','단가 8,000/4,000원 (7급)']);
     equal(ws.getCell('D3').value,'4시간 미만 또는 공용차량 이용시(8급 3,000원 · 7급 4,000원/출장일)');
-    equal(XLSX.utils.sheet_to_json(XLSX.read(new Uint8Array(await wb.xlsx.writeBuffer()),{type:'array'}).Sheets['일반여비'],{header:1})[8][0].slice(0,8),'※ 직급별 단가');
+    equal(XLSX.utils.sheet_to_json(XLSX.read(new Uint8Array(await wb.xlsx.writeBuffer()),{type:'array'}).Sheets['일반여비'],{header:1})[8][0],'※ 직급별 단가 ① 8급 가상나, 가상다 (2명) : 4시간 이상 6,000원 / 4시간 미만(공용차량) 3,000원');
     await check(wb);
     ws.getCell('AU5').value={formula:'(V5*3000)+(AT5*6000)'};   // 7급 사람을 8급 단가로 계산하면 검산이 잡아야 함
     return check(wb,[/수식/]);
