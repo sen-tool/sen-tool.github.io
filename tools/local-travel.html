@@ -677,27 +677,44 @@ function rateList(side){
 }
 /* 표 아래에 적는 지급 기준 (직급별 단가가 다를 때만) */
 var BASIS_PREFIX = "※ 직급별 단가", BASIS_PREFIX2 = "※ 사람별 단가";
-function basisText(){
-  if (!multiTier()) return null;
-  var lab = !!GROUPS[0].label;
-  return (lab ? BASIS_PREFIX : BASIS_PREFIX2) + " — " + GROUPS.map(function(g){
-    return (lab ? g.label + ": " : "") + "4시간 이상 " + won(g.hi) + "원, 4시간 미만(공용차량) " + won(g.lo) + "원" + (lab ? "" : " " + g.names.length + "명");
-  }).join(" / ") + (lab ? " (각 사람 지급액은 자기 직급 단가로 계산, 비고에 단가 표시)" : " (각 사람 단가는 비고에 적음)");
+/* 표 아래에 적는 단가 기준 (사람마다 단가가 다를 때만): 단가마다 한 줄, 그 단가인 사람 이름을 모두
+   예) ※ 사람별 단가 ① 홍길동, 김철수 : 4시간 이상 20,000원 / 4시간 미만(공용차량) 10,000원 */
+function basisLines(){
+  if (!multiTier()) return [];
+  var lab = !!GROUPS[0].label, num = "①②③④⑤⑥⑦⑧⑨⑩";
+  return GROUPS.map(function(g, i){
+    return (lab ? BASIS_PREFIX : BASIS_PREFIX2) + " " + (num[i] || (i + 1) + ".") + " " + (lab ? g.label + " " : "") +
+           g.names.join(", ") + " (" + g.names.length + "명) : 4시간 이상 " + won(g.hi) + "원 / 4시간 미만(공용차량) " + won(g.lo) + "원";
+  });
 }
-/* 표 아래(합계 줄 다음 줄부터 3줄 안)에 지급 기준을 적음. 지난달에 적은 것은 지움 */
-function putBasis(ws, sumRow, col){
-  for (var r = sumRow + 1; r <= sumRow + 3; r++){
+function basisText(){ var l = basisLines(); return l.length ? l.join("\n") : null; }
+function isBasis(v){ return typeof v === "string" && (v.indexOf(BASIS_PREFIX) === 0 || v.indexOf(BASIS_PREFIX2) === 0); }
+/* 합계 줄 아래에 한 줄씩 (col~lastCol 칸을 합쳐 줄바꿈). 지난달에 적은 것은 지움. 마지막으로 쓴 줄 번호를 돌려줌 */
+function putBasis(ws, sumRow, col, lastCol){
+  lastCol = Math.max(lastCol || col, col);
+  for (var r = sumRow + 1; r <= sumRow + 15; r++){
     var c = ws.getCell(r, col);
-    if (typeof c.value === "string" && (c.value.indexOf(BASIS_PREFIX) === 0 || c.value.indexOf(BASIS_PREFIX2) === 0)) c.value = null;
+    if (isBasis(c.value)){ try { ws.unMergeCells(r, col, r, lastCol); } catch (e) {} c.value = null; }
   }
-  var t = basisText(); if (!t) return;
-  for (var r2 = sumRow + 1; r2 <= sumRow + 3; r2++){
-    var c2 = ws.getCell(r2, col);
-    if (c2.value == null || c2.value === ""){
-      c2.value = t; c2.font = { name:"돋움", size:11 }; c2.alignment = { horizontal:"left", vertical:"middle" };
-      return;
-    }
+  var lines = basisLines(); if (!lines.length) return sumRow;
+  // 비어 있는 줄이 이어지는 곳 (서명란 등 밑에 다른 내용이 있으면 피함)
+  function empty(r){ for (var c2 = col; c2 <= lastCol; c2++){ var v = ws.getCell(r, c2).value; if (v != null && v !== "") return false; } return true; }
+  var start = sumRow + 1;
+  while (start <= sumRow + 20){
+    var ok = true; for (var k = 0; k < lines.length; k++) if (!empty(start + k)) { ok = false; break; }
+    if (ok) break; start++;
   }
+  var tw = 0; for (var c3 = col; c3 <= lastCol; c3++) tw += ws.getColumn(c3).width || 9;
+  lines.forEach(function(t, i){
+    var r = start + i;
+    if (lastCol > col) try { ws.mergeCells(r, col, r, lastCol); } catch (e) {}
+    var cell = ws.getCell(r, col);
+    cell.value = t; cell.font = { name:"돋움", size:11 };
+    cell.alignment = { horizontal:"left", vertical:"middle", wrapText:true };
+    var n = Math.max(1, Math.ceil(t.length * 1.9 / Math.max(tw, 10)));   // 한글 한 글자 ≈ 너비 1.9
+    ws.getRow(r).height = Math.max(18, n * 16);
+  });
+  return start + lines.length - 1;
 }
 function rateNote(p){
   if (!p.lo || (!multiTier() && p.lo === TIER.lo && p.hi === TIER.hi)) return null;
@@ -819,6 +836,8 @@ function build(target, roster, peopleCount){
                     full:b.full.sort(function(a,c){return a-c;}), other:b.other, adj:b.adj, notes:b.notes, lo:tierOf(b.name).lo, hi:tierOf(b.name).hi });
       });
   }
+  var idx = {}; rows.forEach(function(p, i){ if (p.name) idx[p.name] = i; });
+  GROUPS.forEach(function(g){ g.names.sort(function(a, b){ return (idx[a] == null ? 1e9 : idx[a]) - (idx[b] == null ? 1e9 : idx[b]); }); });
   while (rows.length < peopleCount)
     rows.push({ no:rows.length+1, rank:"", name:"", half:[], full:[], other:[], adj:0, notes:[], lo:TIER.lo, hi:TIER.hi });
 
@@ -961,15 +980,7 @@ function makeWorkbook(rows, meta){
     if (c2===47) cc.fill = fillOf(C_TOTAL);
   }
 
-  var basis = basisText();
-  if (basis){
-    ws.mergeCells(sumRow+1,1,sumRow+1,48);
-    ws.getCell(sumRow+1,1).value = basis;
-    ws.getCell(sumRow+1,1).font = { name:"돋움", size:12 };
-    ws.getCell(sumRow+1,1).alignment = { horizontal:"left", vertical:"middle" };
-    ws.getRow(sumRow+1).height = 24;
-  }
-  ws.pageSetup.printArea = "A1:AV" + (basis ? sumRow + 1 : sumRow);
+  ws.pageSetup.printArea = "A1:AV" + putBasis(ws, sumRow, 1, 48);
 
   /* ---------- 요약 ---------- */
   var w2 = wb.addWorksheet("요약");
@@ -1054,7 +1065,7 @@ function makeWorkbook(rows, meta){
     if (c7===7) cell2.fill = fillOf(C_CYAN);
   }
 
-  putBasis(w2, sumRow, 1);
+  putBasis(w2, sumRow, 1, 7);
 
   return wb;
 }
@@ -1494,7 +1505,12 @@ function fillTemplate(buf, rows, L, meta){
     }
 
     // 표 아래 지급 기준 (직급별 단가) — 지난달에 적은 것은 지우고 이번 달 것으로
-    if (L.sumRow) putBasis(ws, L.sumRow, 1);
+    if (L.sumRow){
+      var endB = putBasis(ws, L.sumRow, 1, L.cNote || L.cPay || L.fullDays);
+      // 인쇄 영역이 정해진 파일이면 단가 줄까지 넓힘
+      var pa = ws.pageSetup && ws.pageSetup.printArea, pm = pa && String(pa).match(/^(.*?\$?)(\d+)$/);
+      if (pm && +pm[2] < endB) ws.pageSetup.printArea = pm[1] + endB;
+    }
 
     // 요약 시트 성명을 본표(일반여비) 명단에 맞춥니다 — 비어 있거나 예전 사람 이름이면 고칩니다
     // 요약 시트 : 이름이 부서마다 달라서, 본표가 아닌 나머지 중에서 찾습니다
@@ -1592,7 +1608,7 @@ function fillTemplate(buf, rows, L, meta){
       var lastNo = 0; rows.forEach(function(p){ if (p.no > lastNo) lastNo = p.no; });
       for (var r4 = (sHead || 1) + 1; r4 <= maxRow; r4++){
         var v4 = w2.getCell(r4, sNo || 1).value;
-        if (+v4 === lastNo){ putBasis(w2, r4 + 1, 1); break; }
+        if (+v4 === lastNo){ putBasis(w2, r4 + 1, 1, Math.max(sTot || 0, sD2 ? sD2 + 1 : 0, 2)); break; }
       }
     }
 
@@ -1777,7 +1793,7 @@ function render(){
          '머리글·비고·표 아래에 단가를 적어 보는 사람이 알 수 있게 합니다.<br>'+
          GROUPS.map(function(g){
            return '<b>'+esc(g.label||'단가')+'</b> 4시간 이상 '+won(g.hi)+'원 · 미만 '+won(g.lo)+'원'+(g.main?' (대표 단가, 위 칸)':'')+' — '+
-                  g.names.length+'명: '+esc(g.names.slice(0,12).join(', '))+(g.names.length>12?' 외':'');
+                  g.names.length+'명: '+esc(g.names.join(', '));
          }).join('<br>')+'</div>';
   }
   if (SPLIT.length){

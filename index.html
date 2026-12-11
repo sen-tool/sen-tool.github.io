@@ -446,7 +446,7 @@
     <div class="group">소통</div>
     <a href="#feedback" data-id="feedback"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>의견·오류 보내기</a>
   </nav>
-  <div class="foot"><a href="#updates" id="ver" title="업데이트 소식 보기">v1.16.2 · 2026.12.11 14:13 수정</a></div>
+  <div class="foot"><a href="#updates" id="ver" title="업데이트 소식 보기">v1.16.3 · 2026.12.11 14:15 수정</a></div>
 </aside>
 
 <div class="main">
@@ -505,6 +505,12 @@
         <p class="lead">고친 내용을 버전별로 적어 둡니다.</p>
       </header>
       <div class="upd">
+        <div class="upd-item">
+          <div class="upd-v"><b>v1.16.3</b><span>2026.12.11 14:15</span></div>
+          <ul>
+            <li>관내출장여비: 사람마다 단가가 다른 달은 본표·요약 표 아래에 <b>단가마다 한 줄씩, 그 단가인 사람 이름을 모두</b> 적음 — 예) 「※ 사람별 단가 ① 홍길동, 김철수 (2명) : 4시간 이상 20,000원 / 4시간 미만(공용차량) 10,000원」 「② …」. 화면 안내에도 이름을 빠짐없이 보여 줌</li>
+          </ul>
+        </div>
         <div class="upd-item">
           <div class="upd-v"><b>v1.16.2</b><span>2026.12.11 14:13</span></div>
           <ul>
@@ -1615,8 +1621,8 @@
   });
 
   (function () {
-    var VERSION = '1.16.2';       // 도구를 고칠 때마다 올리면 예전 화면이 남지 않습니다
-    var UPDATED = '2026.12.11 14:13';  // 고친 날짜 (왼쪽 메뉴 아래에 버전과 함께 표시)
+    var VERSION = '1.16.3';       // 도구를 고칠 때마다 올리면 예전 화면이 남지 않습니다
+    var UPDATED = '2026.12.11 14:15';  // 고친 날짜 (왼쪽 메뉴 아래에 버전과 함께 표시)
     document.getElementById('ver').textContent = 'v' + VERSION + ' · ' + UPDATED + ' 수정';
     var TOOLS = {
       'overtime-meal':    '특근매식비 내역서 만들기',
