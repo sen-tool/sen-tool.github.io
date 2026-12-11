@@ -896,7 +896,7 @@ drop.ondrop = function (e) {
   e.preventDefault(); drop.classList.remove("on");
   if (e.dataTransfer.files.length) handle(e.dataTransfer.files[0]);
 };
-fileIn.onchange = function () { if (fileIn.files.length) handle(fileIn.files[0]); };
+fileIn.onchange = function () { var f = fileIn.files[0]; fileIn.value = ""; if (f) handle(f); };   // 같은 이름 파일을 다시 골라도 새로 읽음
 
 /* --- 확인대장 (선택) --- */
 var drop2 = el("drop2"), fileIn2 = el("file2");
@@ -909,7 +909,7 @@ drop2.ondrop = function (e) {
   e.preventDefault(); drop2.classList.remove("on");
   if (e.dataTransfer.files.length) takeLedger(e.dataTransfer.files[0]);
 };
-fileIn2.onchange = function () { if (fileIn2.files.length) takeLedger(fileIn2.files[0]); };
+fileIn2.onchange = function () { var f = fileIn2.files[0]; fileIn2.value = ""; if (f) takeLedger(f); };
 
 function takeLedger(f) {
   var rd = new FileReader();
@@ -936,7 +936,7 @@ drop3.ondrop = function (e) {
   e.preventDefault(); drop3.classList.remove("on");
   if (e.dataTransfer.files.length) takeRoster(e.dataTransfer.files[0]);
 };
-fileIn3.onchange = function () { if (fileIn3.files.length) takeRoster(fileIn3.files[0]); };
+fileIn3.onchange = function () { var f = fileIn3.files[0]; fileIn3.value = ""; if (f) takeRoster(f); };
 
 /* 지난달 내역서의 성명 칸에서 명단을 읽습니다.
    '특근매식비 내역' 시트의 첫 열이 성명입니다. */

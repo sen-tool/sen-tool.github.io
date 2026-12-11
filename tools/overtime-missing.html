@@ -955,7 +955,8 @@ function bindDrop(dz, input, cb) {
     e.preventDefault(); dz.classList.remove("on");
     if (e.dataTransfer.files.length) cb(e.dataTransfer.files[0]);
   };
-  input.onchange = function () { if (input.files.length) cb(input.files[0]); };
+  // 같은 이름 파일을 다시 골라도(나이스에서 다시 받아 덮어쓴 경우) 새로 읽도록 고른 뒤 비움
+  input.onchange = function () { var f = input.files[0]; input.value = ""; if (f) cb(f); };
 }
 bindDrop(el("dz1"), el("f1"), function (f) { take(1, f); });
 bindDrop(el("dz2"), el("f2"), function (f) { take(2, f); });
@@ -972,7 +973,9 @@ function reset(which) {
   bindDrop(dz, el("f" + which), function (f) { take(which, f); });
 }
 
+var PICKED_NAME = {};   // 고른 파일 이름 (파일 칸은 고른 뒤 비우므로 따로 기억)
 function take(which, f) {
+  PICKED_NAME[which] = f.name;
   var rd = new FileReader();
   rd.onload = function (e) {
     try {
@@ -1205,7 +1208,7 @@ function bindColBar() {
     try {
       N2 = readFinger(G2, OV2);
       if (!N2.rows) { alert("고른 열에서 읽어낸 자료가 없습니다.\n다른 열로 바꿔 보세요."); }
-      mark(el("dz2"), (el("f2").files[0] || {}).name || "출퇴근자료",
+      mark(el("dz2"), (PICKED_NAME[2] || "") || "출퇴근자료",
            "지문 " + N2.rows + "건");
       render();
     } catch (err) {
