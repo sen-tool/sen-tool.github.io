@@ -1803,7 +1803,8 @@ function bindDrop(dz, input, cb){
   dz.ondragleave = function(){ dz.classList.remove("on"); };
   dz.ondrop = function(e){ e.preventDefault(); dz.classList.remove("on");
     if (e.dataTransfer.files.length) cb(e.dataTransfer.files[0]); };
-  input.onchange = function(){ if (input.files.length) cb(input.files[0]); };
+  // 같은 이름 파일을 다시 골라도 새로 읽도록 고른 뒤 비움
+  input.onchange = function(){ var f = input.files[0]; input.value = ""; if (f) cb(f); };
 }
 bindDrop(el("dz1"), el("f1"), function(f){ take(1,f); });
 bindDrop(el("dz2"), el("f2"), function(f){ take(2,f); });
@@ -1821,7 +1822,9 @@ function reset(which){
   bindDrop(dz, el("f"+which), function(f){ take(which,f); });
 }
 
+var PICKED_NAME = {};   // 고른 파일 이름 (파일 칸은 고른 뒤 비우므로 따로 기억)
 function take(which, f){
+  PICKED_NAME[which] = f.name;
   var rd = new FileReader();
   rd.onload = function(e){
     try {
@@ -2039,7 +2042,7 @@ function render(){
     try {
       TPL = readLayout(TPL_WB, TPL_SHEET);
       ROSTER = TPL.roster;
-      mark(el("dz2"), (el("f2").files[0]||{}).name || "지난달 파일",
+      mark(el("dz2"), (PICKED_NAME[2] || "") || "지난달 파일",
            TPL.roster.length + "명 · " + TPL_SHEET + " 시트를 틀로 씁니다");
     } catch (e) {
       TPL = null;
