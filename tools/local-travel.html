@@ -1664,6 +1664,130 @@ function checkTemplate(rows, L){
              .map(function(p){ return p.name; });
 }
 
+/* ===================== 지급 단가표 =====================
+   단가마다 한 줄: 구분 · 대상자 · 인원 · 4시간 이상 · 4시간 미만(공용차량) · 지급액 */
+function rateTableData(){
+  var groups = GROUPS.length ? GROUPS : [{ lo: TIER.lo, hi: TIER.hi, names: [], label: "" }];
+  var num = "①②③④⑤⑥⑦⑧⑨⑩", lab = groups.length > 1 && !!groups[0].label;
+  var body = groups.map(function(g, i){
+    var pay = 0, cnt = 0, names = [];
+    (ROWS || []).forEach(function(p){
+      if (!p.name || !(p.half.length || p.full.length)) return;
+      if ((p.lo || TIER.lo) !== g.lo || (p.hi || TIER.hi) !== g.hi) return;
+      names.push(p.name); cnt++;
+      pay += p.half.length * g.lo + p.full.length * g.hi + (p.adj || 0);
+    });
+    return { gubun: groups.length > 1 ? (num[i] || String(i + 1)) + (lab ? " " + g.label : "") : (lab ? g.label : "전체"),
+             names: names.join(", "), cnt: cnt, hi: g.hi, lo: g.lo, pay: pay };
+  }).filter(function(x){ return x.cnt; });
+  var tot = { cnt: 0, pay: 0 }; body.forEach(function(x){ tot.cnt += x.cnt; tot.pay += x.pay; });
+  return { head: ["구분", "대상자", "인원", "4시간 이상", "4시간 미만\n(공용차량)", "지급액"], body: body, tot: tot };
+}
+function rateTableHtml(){
+  var d = rateTableData(), B = "border:1px solid #000;padding:4px 6px;";
+  var h = '<table style="border-collapse:collapse;font-family:\'맑은 고딕\',sans-serif;font-size:10pt">'+
+          '<tr>' + d.head.map(function(t){ return '<th style="' + B + 'background:#e5e7eb;text-align:center">' + esc(t).replace(/\n/g, '<br>') + '</th>'; }).join('') + '</tr>';
+  d.body.forEach(function(x){
+    h += '<tr><td style="' + B + 'text-align:center">' + esc(x.gubun) + '</td>' +
+         '<td style="' + B + 'text-align:left">' + esc(x.names) + '</td>' +
+         '<td style="' + B + 'text-align:center">' + x.cnt + '명</td>' +
+         '<td style="' + B + 'text-align:right">' + won(x.hi) + '원</td>' +
+         '<td style="' + B + 'text-align:right">' + won(x.lo) + '원</td>' +
+         '<td style="' + B + 'text-align:right">' + won(x.pay) + '원</td></tr>';
+  });
+  h += '<tr><td style="' + B + 'text-align:center;font-weight:bold" colspan="2">합 계</td>' +
+       '<td style="' + B + 'text-align:center;font-weight:bold">' + d.tot.cnt + '명</td>' +
+       '<td style="' + B + '"></td><td style="' + B + '"></td>' +
+       '<td style="' + B + 'text-align:right;font-weight:bold">' + won(d.tot.pay) + '원</td></tr></table>';
+  return h;
+}
+function copyRateTable(){
+  var html = rateTableHtml(), d = rateTableData();
+  var text = [d.head.map(function(t){ return t.replace(/\n/g, " "); }).join("\t")].concat(d.body.map(function(x){
+    return [x.gubun, x.names, x.cnt + "명", won(x.hi) + "원", won(x.lo) + "원", won(x.pay) + "원"].join("\t");
+  })).concat(["합 계\t\t" + d.tot.cnt + "명\t\t\t" + won(d.tot.pay) + "원"]).join("\n");
+  function done(){ var b = el("rtCopy"); if (b){ b.textContent = "복사했습니다 ✓"; setTimeout(function(){ if (el("rtCopy")) el("rtCopy").textContent = "표 복사 (붙여 넣기용)"; }, 2000); } }
+  function fallback(){   // 화면의 표를 선택해서 복사
+    var box = el("rateTbl"), r = document.createRange(); r.selectNodeContents(box);
+    var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    try { document.execCommand("copy"); done(); } catch (e) { alert("복사하지 못했습니다. 표를 마우스로 선택해 복사해 주세요."); }
+    sel.removeAllRanges();
+  }
+  try {
+    if (navigator.clipboard && window.ClipboardItem){
+      navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }),
+                                                     "text/plain": new Blob([text], { type: "text/plain" }) })]).then(done, fallback);
+      return;
+    }
+  } catch (e) {}
+  fallback();
+}
+/* odt (LibreOffice·한글에서 열림): 표 하나만 든 문서 */
+function downloadRateOdt(){
+  var d = rateTableData();
+  function x(s){ return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  function cell(t, st, span){ return '<table:table-cell table:style-name="' + (st === "PH" ? "CH" : "C") + '" office:value-type="string"' + (span ? ' table:number-columns-spanned="' + span + '"' : '') + '>' +
+    String(t).split("\n").map(function(l){ return '<text:p text:style-name="' + st + '">' + x(l) + '</text:p>'; }).join("") + '</table:table-cell>' + (span ? '<table:covered-table-cell/>'.repeat(span - 1) : ''); }
+  var rows = '<table:table-row>' + d.head.map(function(t){ return cell(t, "PH"); }).join("") + '</table:table-row>';
+  d.body.forEach(function(r){
+    rows += '<table:table-row>' + cell(r.gubun, "PC") + cell(r.names, "PL") + cell(r.cnt + "명", "PC") +
+            cell(won(r.hi) + "원", "PR") + cell(won(r.lo) + "원", "PR") + cell(won(r.pay) + "원", "PR") + '</table:table-row>';
+  });
+  rows += '<table:table-row>' + cell("합 계", "PH", 2) + cell(d.tot.cnt + "명", "PH") + cell("", "PC") + cell("", "PC") + cell(won(d.tot.pay) + "원", "PRB") + '</table:table-row>';
+  var widths = [1.6, 7.2, 1.4, 2.2, 2.2, 2.4];
+  var content = '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" ' +
+    'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" ' +
+    'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.2"><office:automatic-styles>' +
+    '<style:style style:name="T" style:family="table"><style:table-properties style:width="17cm" table:align="center"/></style:style>' +
+    widths.map(function(w, i){ return '<style:style style:name="W' + i + '" style:family="table-column"><style:table-column-properties style:column-width="' + w + 'cm"/></style:style>'; }).join("") +
+    '<style:style style:name="C" style:family="table-cell"><style:table-cell-properties fo:border="0.5pt solid #000000" fo:padding="0.08cm" style:vertical-align="middle"/></style:style>' +
+    '<style:style style:name="CH" style:family="table-cell"><style:table-cell-properties fo:border="0.5pt solid #000000" fo:padding="0.08cm" fo:background-color="#e5e7eb" style:vertical-align="middle"/></style:style>' +
+    '<style:style style:name="PH" style:family="paragraph"><style:paragraph-properties fo:text-align="center"/><style:text-properties style:font-name-asian="맑은 고딕" fo:font-size="10pt" style:font-size-asian="10pt" fo:font-weight="bold" style:font-weight-asian="bold"/></style:style>' +
+    '<style:style style:name="PC" style:family="paragraph"><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-size="10pt" style:font-size-asian="10pt"/></style:style>' +
+    '<style:style style:name="PL" style:family="paragraph"><style:paragraph-properties fo:text-align="start"/><style:text-properties fo:font-size="10pt" style:font-size-asian="10pt"/></style:style>' +
+    '<style:style style:name="PR" style:family="paragraph"><style:paragraph-properties fo:text-align="end"/><style:text-properties fo:font-size="10pt" style:font-size-asian="10pt"/></style:style>' +
+    '<style:style style:name="PRB" style:family="paragraph"><style:paragraph-properties fo:text-align="end"/><style:text-properties fo:font-size="10pt" style:font-size-asian="10pt" fo:font-weight="bold" style:font-weight-asian="bold"/></style:style>' +
+    '</office:automatic-styles><office:body><office:text>' +
+    '<text:p text:style-name="PL">' + x(META.year + "년 " + META.month + "월 관내출장여비 지급 단가") + '</text:p>' +
+    '<table:table table:name="지급단가" table:style-name="T">' + widths.map(function(w, i){ return '<table:table-column table:style-name="W' + i + '"/>'; }).join("") + rows + '</table:table>' +
+    '</office:text></office:body></office:document-content>';
+  var manifest = '<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">' +
+    '<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>' +
+    '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>';
+  var blob = new Blob([storeZip([["mimetype", "application/vnd.oasis.opendocument.text"],
+                                  ["META-INF/manifest.xml", manifest], ["content.xml", content]])],
+                      { type: "application/vnd.oasis.opendocument.text" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = META.year + "년 " + META.month + "월 관내출장여비 지급 단가표.odt";
+  document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+}
+/* 압축 없이 묶는 zip (odt는 mimetype이 맨 앞·무압축이어야 함) */
+function storeZip(files){
+  var enc = new TextEncoder(), crcT = [];
+  for (var n = 0; n < 256; n++){ var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; crcT[n] = c >>> 0; }
+  function crc(b){ var c = 0xFFFFFFFF; for (var i = 0; i < b.length; i++) c = crcT[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+  var parts = [], central = [], off = 0;
+  function hdr(len){ var u = new Uint8Array(len); return { u: u, v: new DataView(u.buffer) }; }
+  files.forEach(function(f){
+    var name = enc.encode(f[0]), data = enc.encode(f[1]), cr = crc(data);
+    var h = hdr(30); h.v.setUint32(0, 0x04034b50, true); h.v.setUint16(4, 20, true); h.v.setUint16(6, 0x0800, true);
+    h.v.setUint32(14, cr, true); h.v.setUint32(18, data.length, true); h.v.setUint32(22, data.length, true); h.v.setUint16(26, name.length, true);
+    parts.push(h.u, name, data);
+    var c2 = hdr(46); c2.v.setUint32(0, 0x02014b50, true); c2.v.setUint16(4, 20, true); c2.v.setUint16(6, 20, true); c2.v.setUint16(8, 0x0800, true);
+    c2.v.setUint32(16, cr, true); c2.v.setUint32(20, data.length, true); c2.v.setUint32(24, data.length, true); c2.v.setUint16(28, name.length, true);
+    c2.v.setUint32(42, off, true);
+    central.push(c2.u, name);
+    off += 30 + name.length + data.length;
+  });
+  var csize = central.reduce(function(s, u){ return s + u.length; }, 0);
+  var e = hdr(22); e.v.setUint32(0, 0x06054b50, true); e.v.setUint16(8, files.length, true); e.v.setUint16(10, files.length, true);
+  e.v.setUint32(12, csize, true); e.v.setUint32(16, off, true);
+  return new Blob(parts.concat(central, [e.u]));
+}
+
 /* ===================== 화면 ===================== */
 var T1 = null, ROSTER = null, ROWS = null, META = null;
 var TPL = null, TPL_BUF = null;   // 지난달 파일(틀)과 그 원본 바이트
@@ -1889,7 +2013,17 @@ function render(){
        '<td class="num">'+calc.toLocaleString()+'</td></tr>';
   h += '</tbody></table></div></div>';
 
+  /* 지급 단가표 (기안문·odt에 붙여 넣기용) */
+  h += '<div class="card"><h2 style="margin-top:0">지급 단가표 <span style="font-weight:400;color:#6b7280;font-size:12px">기안문(odt·한글)에 붙여 넣는 표</span></h2>'+
+       '<div class="scroll" id="rateTbl">'+rateTableHtml()+'</div>'+
+       '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">'+
+       '<button class="go" id="rtCopy" style="width:auto;padding:8px 16px">표 복사 (붙여 넣기용)</button>'+
+       '<button class="go" id="rtOdt" style="width:auto;padding:8px 16px;background:#475569">odt 파일로 내려받기</button></div>'+
+       '<div style="font-size:12px;color:#6b7280;margin-top:6px">복사한 뒤 문서에서 붙여 넣기(Ctrl+V) 하면 표로 들어갑니다.</div></div>';
+
   out.innerHTML = h;
+  el("rtCopy").onclick = copyRateTable;
+  el("rtOdt").onclick = downloadRateOdt;
 
   ["tierLo", "tierHi"].forEach(function(id){
     if (el(id)) el(id).onchange = function(){
