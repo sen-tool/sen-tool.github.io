@@ -485,12 +485,14 @@ function parseLayout(g){
 
   var cPay = -1;
   for (var j4=fullDays+1; j4<W; j4++) if (norm(hrow[j4]).indexOf("지급액")>=0) cPay=j4;
+  var cNote = -1;
+  for (var j6=fullDays+1; j6<W; j6++) if (norm(hrow[j6])==="비고") { cNote=j6; break; }
 
   // 사람 줄 범위
-  var first = head+2, last = first-1, roster = [];
+  var first = head+2, last = first-1, roster = [], sumRow = -1;
   for (var r2=first; r2<g.length; r2++){
     var a2 = norm((g[r2]||[])[cNo]);
-    if (a2==="합계" || a2==="합   계") break;
+    if (a2==="합계" || a2==="합   계") { sumRow = r2; break; }
     if (!/^\d+$/.test(a2)) { if (roster.length) break; else continue; }
     last = r2;
     roster.push({ no:+a2,
@@ -511,7 +513,7 @@ function parseLayout(g){
     cNo: cNo+1, cRank: cRank>=0?cRank+1:0, cName: cName+1,
     halfFrom: halfStart+1, halfTo: halfDays, halfDays: halfDays+1,
     fullFrom: fullStart+1, fullTo: fullDays, fullDays: fullDays+1,
-    cPay: cPay>=0?cPay+1:0, tLo: tLo || 10000, tHi: tHi || 20000,   // 지난달 파일의 단가 (머리글 금액)
+    cPay: cPay>=0?cPay+1:0, cNote: cNote>=0?cNote+1:0, sumRow: sumRow>=0?sumRow+1:0, tLo: tLo || 10000, tHi: tHi || 20000,   // 지난달 파일의 단가 (머리글 금액)
     hasRateHeaders: money.length >= 2, first: first+1, last: last+1, roster: roster
   };
 }
@@ -579,7 +581,12 @@ function detectTier(trips){
   return { lo: top[0], hi: top[1] };
 }
 function won(n){ return Number(n).toLocaleString(); }
-var ODD = [], SPLIT = [], MERGED = [];   // 단가로 나누지 못한 출장 / 여러 날을 단가 조합으로 나눈 출장 / 같은 날 4시간 미만 2건을 4시간 이상 1건으로 합친 것
+var ODD = [], SPLIT = [], MERGED = [];
+/* 대상목록 금액이 단가와 다른 사람: 지급액 수식 끝에 「+(차액)」을 붙이고 비고에 적음 */
+var ADJ_NOTE = "대상목록 금액 반영";
+function adjTail(a){ return a ? "+(" + Math.round(a) + ")" : ""; }
+function stripAdj(f){ return String(f).replace(/\+\(\s*-?\d+(\.\d+)?\s*\)\s*$/, ""); }
+function adjNote(p){ return p.adj || (p.notes && p.notes.length) ? ADJ_NOTE + "\n" + p.notes.join(", ") : null; }   // 단가로 나누지 못한 출장 / 여러 날을 단가 조합으로 나눈 출장 / 같은 날 4시간 미만 2건을 4시간 이상 1건으로 합친 것
 function oddTrips(){ return ODD; }
 
 /* ===================== 배치 ===================== */
@@ -589,7 +596,7 @@ function build(target, roster, peopleCount){
   target.trips.forEach(function(t){ if (!byRow[t.row]) { byRow[t.row] = []; order.push(t.row); } byRow[t.row].push(t); });
   order.forEach(function(rw){
     var g = byRow[rw], t0 = g[0], k = t0.name || "(이름없음)";
-    if (!byName[k]) byName[k] = { name:k, half:[], full:[], other:[] };
+    if (!byName[k]) byName[k] = { name:k, half:[], full:[], other:[], adj:0, notes:[] };
     if (t0.unit === TIER.lo) { g.forEach(function(t){ byName[k].half.push(t.day); }); return; }
     if (t0.unit === TIER.hi) { g.forEach(function(t){ byName[k].full.push(t.day); }); return; }
     /* 여러 날 출장인데 하루 금액이 단가와 다름 (예: 교육훈련 중간일 반액 → 3일 20,000원)
@@ -603,7 +610,20 @@ function build(target, roster, peopleCount){
                    hiDays: g.filter(function(t, x){ return hiSet[x]; }).map(function(t){ return t.day; }) });
       return;
     }
-    g.forEach(function(t){ byName[k].other.push(t); ODD.push(t); });
+    /* 그 밖의 금액 (출장 기준에 따라 감액·가산 등) → 날짜는 출장구분(4시간 이상/미만)대로 넣고,
+       대상목록 지급액과 단가 계산의 차이를 지급액에 그대로 더함 (비고에 적음) */
+    //   하루짜리: 출장구분(4시간 이상/미만)대로, 없으면 가까운 단가 / 여러 날: 금액에 가장 가까운 단가 조합 (높은 단가는 첫날·마지막 날부터)
+    var nHi;
+    if (n === 1) nHi = /이상/.test(t0.kind) ? 1 : /미만/.test(t0.kind) ? 0 : (amt * 2 >= TIER.lo + TIER.hi ? 1 : 0);
+    else nHi = Math.max(0, Math.min(n, Math.round(a)));
+    var ix = []; for (var i2 = 0, j2 = n - 1; i2 <= j2; i2++, j2--) { ix.push(i2); if (j2 !== i2) ix.push(j2); }
+    var hs = {}; ix.slice(0, nHi).forEach(function(x){ hs[x] = 1; });
+    g.forEach(function(t, x){ (hs[x] ? byName[k].full : byName[k].half).push(t.day); });
+    var adj = amt - (nHi * TIER.hi + (n - nHi) * TIER.lo), d0 = g[0].day, d1 = g[n - 1].day;
+    byName[k].adj += adj;
+    byName[k].notes.push((n > 1 ? d0 + "~" + d1 : d0) + "일 " + won(amt) + "원");
+    ODD.push({ row: rw, name: k, from: g[0].date, to: g[n - 1].date, amt: amt, adj: adj, kind: t0.kind,
+               hiDays: g.filter(function(t, x){ return hs[x]; }).map(function(t){ return t.day; }) });
   });
   /* 같은 사람·같은 날 4시간 미만(낮은 단가) 2건 → 4시간 이상(높은 단가) 1건
      금액이 같을 때만 (높은 단가 = 낮은 단가 × 2) */
@@ -622,10 +642,10 @@ function build(target, roster, peopleCount){
   var rows = [];
   if (roster && roster.length){
     roster.forEach(function(p){
-      var b = byName[p.name] || { name:p.name, half:[], full:[], other:[] };
+      var b = byName[p.name] || { name:p.name, half:[], full:[], other:[], adj:0, notes:[] };
       rows.push({ no:p.no, rank:p.rank, name:p.name,
                   half:b.half.sort(function(a,c){return a-c;}),
-                  full:b.full.sort(function(a,c){return a-c;}), other:b.other });
+                  full:b.full.sort(function(a,c){return a-c;}), other:b.other, adj:b.adj, notes:b.notes });
       delete byName[p.name];
     });
     // 명단에 없는데 출장 기록이 있는 사람
@@ -633,7 +653,7 @@ function build(target, roster, peopleCount){
       var b = byName[k];
       rows.push({ no:rows.length+1, rank:"", name:k, extra:true,
                   half:b.half.sort(function(a,c){return a-c;}),
-                  full:b.full.sort(function(a,c){return a-c;}), other:b.other });
+                  full:b.full.sort(function(a,c){return a-c;}), other:b.other, adj:b.adj, notes:b.notes });
     });
   } else {
     Object.keys(byName).sort(function(a,c){ return a.localeCompare(c,"ko"); })
@@ -641,11 +661,11 @@ function build(target, roster, peopleCount){
         var b = byName[k];
         rows.push({ no:i+1, rank:"", name:k,
                     half:b.half.sort(function(a,c){return a-c;}),
-                    full:b.full.sort(function(a,c){return a-c;}), other:b.other });
+                    full:b.full.sort(function(a,c){return a-c;}), other:b.other, adj:b.adj, notes:b.notes });
       });
   }
   while (rows.length < peopleCount)
-    rows.push({ no:rows.length+1, rank:"", name:"", half:[], full:[], other:[] });
+    rows.push({ no:rows.length+1, rank:"", name:"", half:[], full:[], other:[], adj:0, notes:[] });
 
   return rows;
 }
@@ -752,7 +772,8 @@ function makeWorkbook(rows, meta){
 
     row.getCell(22).value = { formula: "COUNTIF(D"+r+":U"+r+',">"&0)' };
     row.getCell(46).value = { formula: "COUNTIF(W"+r+":AS"+r+',">"&0)' };
-    row.getCell(47).value = { formula: "(V"+r+"*"+TIER.lo+")+(AT"+r+"*"+TIER.hi+")" };
+    row.getCell(47).value = { formula: "(V"+r+"*"+TIER.lo+")+(AT"+r+"*"+TIER.hi+")" + adjTail(p.adj) };
+    row.getCell(48).value = adjNote(p);
 
     for (var c=1; c<=48; c++){
       var cell = row.getCell(c);
@@ -761,6 +782,7 @@ function makeWorkbook(rows, meta){
       cell.border = thinAll();
       if (c===22 || c===46) cell.fill = fillOf(C_HEAD);
       if (c===22 || c===46 || c===47) cell.numFmt = FMT;
+      if (c===48) cell.font = { name:"돋움", size:9 };
     }
   });
 
@@ -771,7 +793,7 @@ function makeWorkbook(rows, meta){
   ws.mergeCells(sumRow,23,sumRow,45); rs.getCell(23).value = "합   계";
   rs.getCell(22).value = { formula: "SUM(V"+first+":V"+last+")" };
   rs.getCell(46).value = { formula: "SUM(AT"+first+":AT"+last+")" };
-  rs.getCell(47).value = { formula: "(V"+sumRow+"*"+TIER.lo+")+(AT"+sumRow+"*"+TIER.hi+")" };
+  rs.getCell(47).value = { formula: "SUM(AU"+first+":AU"+last+")" };
   for (var c2=1; c2<=48; c2++){
     var cc = rs.getCell(c2);
     // 원본 : A·V·AT 는 14pt, 지급액(AU)·비고(AV) 는 12pt
@@ -837,7 +859,7 @@ function makeWorkbook(rows, meta){
     row.getCell(4).value = { formula: "SUM(C"+r+")*$D$4" };
     row.getCell(5).value = { formula: "일반여비!AT"+r };
     row.getCell(6).value = { formula: "SUM(E"+r+")*$F$4" };
-    row.getCell(7).value = { formula: "SUM(D"+r+")+F"+r };
+    row.getCell(7).value = { formula: "SUM(D"+r+")+F"+r + adjTail(p.adj) };
     for (var c5=1; c5<=7; c5++){
       var cell = row.getCell(c5);
       cell.font = { name: c5===2 ? "돋움" : "맑은 고딕", size: c5===2 ? 12 : 11 };
@@ -1000,8 +1022,10 @@ function verifyBook2(buf, wbE){
   function checkedPay(formula, row, hc, fc){
     var lo = colOf(L2.halfDays), hi = colOf(L2.fullDays);
     var rates = Object.create(null);
+    // 끝에 붙은 「+(차액)」은 대상목록 금액이 단가와 다른 출장의 차액 (도구가 붙임)
+    var expr = String(formula).trim(), adj = 0, am = /\+\s*\(\s*(-?\d+)\s*\)\s*$/.exec(expr);
+    if (am){ adj = +am[1]; expr = expr.slice(0, am.index).trim(); }
     // 식 전체를 감싼 괄호만 벗긴다. 곱셈항별 괄호는 아래에서 따로 처리한다.
-    var expr = String(formula).trim();
     while (expr.startsWith("(") && expr.endsWith(")")){
       var depth = 0, end = 0;
       for (; end < expr.length; end++){
@@ -1025,7 +1049,7 @@ function verifyBook2(buf, wbE){
       rates[ref[1].toUpperCase()] = +parts[1];
     }
     if (rates[lo] !== TIER.lo || rates[hi] !== TIER.hi) return null;
-    return hc * rates[lo] + fc * rates[hi];
+    return hc * rates[lo] + fc * rates[hi] + adj;
   }
   var got = Object.create(null), probs = [];
   if (L2.hasRateHeaders && (L2.tLo !== TIER.lo || L2.tHi !== TIER.hi))
@@ -1056,13 +1080,13 @@ function verifyBook2(buf, wbE){
   }
   // 대상목록 원본
   var want = Object.create(null), splitByRow = new Map();
-  SPLIT.forEach(function(s){ splitByRow.set(Number(s.row), new Set(s.hiDays)); });
+  SPLIT.concat(ODD).forEach(function(s){ splitByRow.set(Number(s.row), new Set(s.hiDays)); });   // 단가로 나눠 넣은 날 (차액 반영 건 포함)
   T1.trips.forEach(function(t){
     var k = norm(t.name) || "(이름없음)";
     if (!want[k]) want[k] = { days: [], daily: Object.create(null), amt: 0 };
     var hiDays = splitByRow.get(t.row);
     var amount = hiDays ? (hiDays.has(t.day) ? TIER.hi : TIER.lo) : t.amt;
-    want[k].daily[t.day] = (want[k].daily[t.day] || 0) + amount;
+    want[k].daily[t.day] = (want[k].daily[t.day] || 0) + amount;   // 차액은 지급액 수식에 따로 붙으므로 날짜별로는 단가로 봄
     want[k].days.push(t.day); want[k].amt += t.amt;
   });
   MERGED.forEach(function(x){ var w = want[norm(x.name)]; if (w){ var i = w.days.indexOf(x.day); if (i >= 0) w.days.splice(i, 1); } });   // 같은 날 2건 → 1건으로 합친 것
@@ -1263,10 +1287,34 @@ function fillTemplate(buf, rows, L, meta){
       for (var k2 = 0; k2 < p.full.length && k2 < fn; k2++)
         ws.getCell(r, fr[0] + k2).value = p.full[k2];
 
+      // 지급액 수식: 지난달에 붙인 차액을 떼고 이번 달 차액을 붙임 / 비고에 적음
+      if (L.cPay){
+        var pc = ws.getCell(r, L.cPay), pv = pc.value;
+        if (pv && typeof pv === "object" && typeof pv.formula === "string"){
+          var nf = stripAdj(pv.formula) + adjTail(p.adj);
+          if (nf !== pv.formula) pc.value = { formula: nf };
+        }
+      }
+      if (L.cNote){
+        var ncell = ws.getCell(r, L.cNote), nv = String(ncell.value == null ? "" : ncell.value);
+        var note = adjNote(p);
+        if (note) ncell.value = note;
+        else if (nv.indexOf(ADJ_NOTE) === 0) ncell.value = null;
+      }
+
       if (p.half.length > hn || p.full.length > fn)
         OVERFLOW.push({ name: nm || ("("+r+"행)"),
                         half: p.half.length, hn: hn,
                         full: p.full.length, fn: fn });
+    }
+
+    // 합계 줄 지급액이 「일수 합계 × 단가」면 차액이 빠지므로, 사람 줄 지급액을 더하는 식으로
+    if (L.cPay && L.sumRow && rows.some(function(p){ return p.adj; })){
+      var sc = ws.getCell(L.sumRow, L.cPay), sv = sc.value;
+      if (sv && typeof sv === "object" && typeof sv.formula === "string" && /\*/.test(sv.formula)){
+        var pl = colName(L.cPay - 1);
+        sc.value = { formula: "SUM(" + pl + L.first + ":" + pl + L.last + ")" };
+      }
     }
 
     // 요약 시트 성명을 본표(일반여비) 명단에 맞춥니다 — 비어 있거나 예전 사람 이름이면 고칩니다
@@ -1286,7 +1334,7 @@ function fillTemplate(buf, rows, L, meta){
 
       /* 요약 머리글에서 '순번·성명·일수' 열을 찾습니다.
          일수가 수식이 아니라 값으로 적힌 파일도 있어서, 그런 경우 직접 채웁니다. */
-      var sNo = 0, sName = 0, sD1 = 0, sD2 = 0, sHead = 0;
+      var sNo = 0, sName = 0, sD1 = 0, sD2 = 0, sHead = 0, sTot = 0;
       for (var hr = 1; hr <= 8 && !sHead; hr++){
         for (var hc = 1; hc <= 12; hc++){
           var hv = norm(w2.getCell(hr, hc).value);
@@ -1294,6 +1342,7 @@ function fillTemplate(buf, rows, L, meta){
           if (hv === "성명" || hv === "성 명") sName = hc;
         }
       }
+      if (sHead) for (var hc3 = 1; hc3 <= 12; hc3++) if (norm(w2.getCell(sHead, hc3).value) === "합계") sTot = hc3;
       if (sHead){
         for (var hr2 = sHead; hr2 <= sHead + 2; hr2++){
           for (var hc2 = 1; hc2 <= 12; hc2++){
@@ -1335,6 +1384,14 @@ function fillTemplate(buf, rows, L, meta){
         }
         put(sD1, p2.half.length);
         put(sD2, p2.full.length);
+        // 합계 칸이 「일수×단가」를 더하는 수식이면 차액을 붙임 (본표 지급액을 가리키는 수식이면 그대로)
+        if (sTot){
+          var tc = w2.getCell(r2, sTot), tv = tc.value;
+          if (tv && typeof tv === "object" && typeof tv.formula === "string" && tv.formula.indexOf("!") < 0){
+            var tf = stripAdj(tv.formula) + adjTail(p2.adj);
+            if (tf !== tv.formula) tc.value = { formula: tf };
+          }
+        }
       }
       if (sNo) rows.forEach(function(p){ if (p.name && !seen[p.no]) SUMMISS.push(p.no + "번 " + p.name); });
     }
@@ -1486,9 +1543,9 @@ function render(){
   // 줄 수는 지난달 파일에서, 없으면 출장 기록에 나온 사람 수만큼
   ROWS = build(T1, ROSTER, ROSTER ? ROSTER.length : 0);
 
-  var half = 0, full = 0;
-  ROWS.forEach(function(p){ half += p.half.length; full += p.full.length; });
-  var calc = half*TIER.lo + full*TIER.hi;
+  var half = 0, full = 0, adjSum = 0;
+  ROWS.forEach(function(p){ half += p.half.length; full += p.full.length; adjSum += p.adj || 0; });
+  var calc = half*TIER.lo + full*TIER.hi + adjSum;
   META.total = calc;
 
   var h = '<div class="card">';
@@ -1527,12 +1584,12 @@ function render(){
   }
   var odd = oddTrips();
   if (odd.length){
-    h += '<div class="msg warn"><b>'+won(TIER.lo)+'원·'+won(TIER.hi)+'원이 아닌 건이 '+odd.length+'건 있습니다.</b><br>'+
-         odd.slice(0,5).map(function(t){
-           var x = { date: ymd(t.date), name: t.name, unit: t.unit };
-           return x.date+" "+esc(x.name||"(이름없음)")+" · 하루 "+x.unit.toLocaleString()+"원";
-         }).join("<br>") +
-         '<br>이 건들은 표에 넣지 않았습니다. 직접 확인해 주세요.</div>';
+    h += '<div class="msg info" style="font-size:12.5px"><b>금액이 단가('+won(TIER.lo)+'원·'+won(TIER.hi)+'원)와 다른 출장 '+odd.length+'건은 대상목록 지급액을 그대로 반영했습니다.</b><br>'+
+         '날짜는 출장구분(4시간 이상/미만)대로(여러 날이면 금액에 가까운 단가로) 넣고, 단가 계산과의 차액을 그 사람 지급액에 더했습니다 (비고에 적음).<br>'+
+         odd.slice(0,10).map(function(x){
+           var span = (x.from.getMonth()+1)+'. '+x.from.getDate()+'.' + (x.to - x.from ? ' ~ '+(x.to.getMonth()+1)+'. '+x.to.getDate()+'.' : '');
+           return esc(x.name)+' '+span+' '+won(x.amt)+'원 (차액 '+(x.adj>0?'+':'')+won(x.adj)+'원)';
+         }).join("<br>") + (odd.length>10?'<br>외 '+(odd.length-10)+'건':'') + '</div>';
   }
 
   h += '<div class="stat">'+
@@ -1591,7 +1648,7 @@ function render(){
        '<th>지급액</th></tr></thead><tbody>';
 
   ROWS.forEach(function(p){
-    var amt = p.half.length*TIER.lo + p.full.length*TIER.hi;
+    var amt = p.half.length*TIER.lo + p.full.length*TIER.hi + (p.adj || 0);
     h += '<tr'+(p.extra?' class="warn2"':'')+'>'+
          '<td>'+p.no+'</td>'+
          '<td class="nm">'+esc(p.rank)+'</td>'+

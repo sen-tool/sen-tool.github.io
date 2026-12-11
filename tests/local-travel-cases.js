@@ -80,7 +80,30 @@ async () => {
   },[/대상목록에 없는 날짜/],single(2,10000));
   await mutate('출장 날짜 누락',ws=>{ws.getCell('D5').value=null;},[/없는 출장일/,/지급액/]);
   await mutate('구간 수식 밖 날짜',ws=>{ws.getCell('V5').value={formula:'COUNT(E5:U5)'};},[/세지 않는/]);
-  await mutate('배분 불가능',()=>{},[/없는 출장일/,/지급액/],[[3,5,43000]],{lo:10000,hi:20000});
+  // 단가로 나눠지지 않는 금액: 가까운 단가로 넣고 차액을 지급액 수식 끝 「+(차액)」으로 반영
+  for (const [name,items,half,full,adj] of [
+    ['여러 날 배분 불가능 → 차액',[[3,5,43000]],[4,5],[3],3000],
+    ['하루 감액 금액 → 차액',[[3,3,10000],[7,7,20000],[9,9,6000]],[3,9],[7],-4000],
+    ['하루 가산 금액 → 차액',[[3,3,10000],[7,7,20000],[9,9,17000]],[3],[7,9],-3000]
+  ]) await test(name, async()=>{
+    const rows = prepare(items,{lo:10000,hi:20000});
+    equal([rows[0].half,rows[0].full,rows[0].adj],[half,full,adj]);
+    const wb = makeWorkbook(rows,meta);
+    equal(wb.getWorksheet('일반여비').getCell('AU5').formula,'(V5*10000)+(AT5*20000)+('+adj+')');
+    return check(wb);
+  });
+  await mutate('차액 수식 틀림',ws=>{ws.getCell('AU5').value={formula:'(V5*10000)+(AT5*20000)+(1000)'};},[/지급액/],[[3,5,43000]],{lo:10000,hi:20000});
+  await test('지난달 차액이 남은 양식 → 이번 달 정상 금액', async()=>{
+    const old=makeWorkbook(prepare([[3,3,10000],[9,9,6000]],{lo:10000,hi:20000}),{...meta,month:11});
+    const bytes=await old.xlsx.writeBuffer();
+    const layout=readLayout(XLSX.read(new Uint8Array(bytes),{type:'array'}));
+    const rows=prepare([[3,3,10000],[7,7,20000]],null,layout.roster);
+    TPL=layout;
+    const wb=await fillTemplate(bytes,rows,layout,meta);
+    const main=wb.getWorksheet(layout.sheet);
+    equal([main.getCell('AU5').formula,main.getCell('AV5').value],['(V5*10000)+(AT5*20000)',null]);
+    return check(wb);
+  });
   for (const [from,to] of [[[5000,10000],[10000,20000]],[[10000,20000],[5000,10000]]])
     await test('지난달 양식 '+from.join('/')+' → '+to.join('/'), async()=>{
       function items(rates){return [[3,3,rates[0]],[7,7,rates[1]]];}

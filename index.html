@@ -446,7 +446,7 @@
     <div class="group">소통</div>
     <a href="#feedback" data-id="feedback"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>의견·오류 보내기</a>
   </nav>
-  <div class="foot"><a href="#updates" id="ver" title="업데이트 소식 보기">v1.15.9 · 2026.12.04 11:06 수정</a></div>
+  <div class="foot"><a href="#updates" id="ver" title="업데이트 소식 보기">v1.16.0 · 2026.12.11 10:42 수정</a></div>
 </aside>
 
 <div class="main">
@@ -505,6 +505,12 @@
         <p class="lead">고친 내용을 버전별로 적어 둡니다.</p>
       </header>
       <div class="upd">
+        <div class="upd-item">
+          <div class="upd-v"><b>v1.16.0</b><span>2026.12.11 10:42</span></div>
+          <ul>
+            <li>관내출장여비: 대상목록 지급액이 단가(예: 8,000원·4,000원)로 나눠지지 않는 출장(감액·가산 등 여러 기준으로 금액이 다른 건)도 <b>대상목록 지급액 그대로 반영</b> — 날짜는 출장구분(4시간 이상/미만)대로 넣고, 단가 계산과의 차액을 그 사람 지급액 수식 끝에 「+(차액)」으로 붙이고 비고에 적음. 요약 시트 합계도 같이 맞춤 (전에는 표에서 빠지고 경고만 나옴)</li>
+          </ul>
+        </div>
         <div class="upd-item">
           <div class="upd-v"><b>v1.15.9</b><span>2026.12.04 11:06</span></div>
           <ul>
@@ -1597,8 +1603,8 @@
   });
 
   (function () {
-    var VERSION = '1.15.9';       // 도구를 고칠 때마다 올리면 예전 화면이 남지 않습니다
-    var UPDATED = '2026.12.04 11:06';  // 고친 날짜 (왼쪽 메뉴 아래에 버전과 함께 표시)
+    var VERSION = '1.16.0';       // 도구를 고칠 때마다 올리면 예전 화면이 남지 않습니다
+    var UPDATED = '2026.12.11 10:42';  // 고친 날짜 (왼쪽 메뉴 아래에 버전과 함께 표시)
     document.getElementById('ver').textContent = 'v' + VERSION + ' · ' + UPDATED + ' 수정';
     var TOOLS = {
       'overtime-meal':    '특근매식비 내역서 만들기',
