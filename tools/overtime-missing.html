@@ -877,6 +877,23 @@ function attach(neis, fp) {
 
     x.fCnt = inRange.length;
     x.fUsed = inRange.map(function (a) { return a.t; });
+    /* 평일은 초과근무 시작 지문을 따로 찍지 않음 (출근 때 찍은 지문 + 초과근무 끝나고 찍은 지문)
+       저녁 : 시작 = 근무 종료시각(신청 시작이 더 늦으면 신청 시작), 종료 = 마지막 지문
+       아침 : 시작 = 출근 지문(처음), 종료 = 근무 시작시각(신청 종료가 더 이르면 신청 종료) */
+    if (!x.hol && (pE !== null || pS !== null || aS !== null)) {
+      if (morning && pS !== null) {
+        var mEnd = aE !== null && aE < pS ? x.aEn : x.pSt;
+        x.fSt = inRange[0].t; x.fEn = mEnd; x.fOnce = false;
+        x.rule = "출근 지문 ~ 근무 시작 " + mEnd;
+      } else {
+        var eSt = pE !== null && aS !== null ? (aS > pE ? x.aSt : x.pEn) : (pE !== null ? x.pEn : x.aSt);
+        x.fSt = eSt; x.fEn = inRange[inRange.length - 1].t; x.fOnce = false;
+        x.rule = "근무 종료 " + eSt + " ~ 마지막 지문";
+      }
+      x.fState = "찾음";
+      x.ot = calcOT(x);
+      return;
+    }
     if (inRange.length === 1) {
       // 한 번만 찍힌 경우 - 시작인지 종료인지 알 수 없어 종료 자리에 둡니다
       x.fSt = ""; x.fEn = inRange[0].t; x.fOnce = true;
@@ -1544,7 +1561,8 @@ function saveExcel(todo, none, skip, bad) {
   }
 
   sheet("입력할 목록", todo, function (x) {
-    return x.fOnce ? "지문 1개뿐 - 시작시각 확인 필요"
+    return !x.hol ? x.rule
+         : x.fOnce ? "지문 1개뿐 - 시작시각 확인 필요"
                    : "지문 " + x.fCnt + "개 (첫 시각 ~ 마지막 시각)";
   }, true);
   if (none && none.length)
