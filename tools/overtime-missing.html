@@ -933,6 +933,26 @@ function calcOT(x) {
 var DEDUCT = 60;
 function noNeed(x) { return !x.hol && x.ot != null && x.ot <= DEDUCT; }
 
+/* 줄마다 「어떻게 나왔나」 — 어느 지문을 써서 무엇을 넣으라고 했는지 한 문장으로 */
+function howText(x) {
+  if (x.fState !== "찾음") return x.why || "";
+  return "확인목록 " + x.row + "행 · " + howText2(x);
+}
+function howText2(x) {
+  var ot = x.ot == null ? "" : hm(x.ot);
+  var cap = (x.aSt && x.aEn) ? " (신청 " + x.aSt + "~" + x.aEn + " 안에서)" : "";
+  if (x.hol) {
+    if (x.fOnce) return "휴일 · 지문이 " + x.fEn + " 하나뿐 → 종료만 " + x.fEn + ", 시작은 직접 확인";
+    return "휴일 · 첫 지문 " + x.fSt + " ~ 마지막 지문 " + x.fEn + " → 시작 " + x.fSt + ", 종료 " + x.fEn +
+           (ot ? " · 초과 " + ot + cap : "");
+  }
+  var net = x.ot == null ? null : Math.max(0, x.ot - DEDUCT);
+  var tail = ot ? " · 초과 " + ot + " − 공제 1:00 = 인정 " + hm(net) + (net === 0 ? " → 넣지 않아도 됨" : "") : "";
+  if (x.autoSt)
+    return "평일 · 근무 종료 " + x.fSt + " 뒤 마지막 지문 " + x.fEn + " → 종료 " + x.fEn + " (시작은 비워 두면 나이스가 " + x.fSt + "부터 계산)" + tail;
+  return "평일 아침 · 출근 지문 " + x.fSt + " → 시작 " + x.fSt + ", 종료 " + x.fEn + "(근무 시작)" + tail;
+}
+
 /* 이미 입력된 건이 지문과 맞는지: 입력한 시각이 지문으로 확인되는 범위 안인지 봄
    휴일      : 첫 지문 ≤ 시작, 종료 ≤ 마지막 지문
    평일 저녁 : 근무 종료시각 ≤ 시작, 종료 ≤ 마지막 지문
@@ -1089,6 +1109,7 @@ function render() {
   done.forEach(function (x) { x.chk = checkEntered(x); });
   var bad   = done.filter(function (x) { return x.chk.length; });
   var extra = doneCard(done, bad) + (skip.length ? skipCard(skip) : "");
+  var method = methodCard();
 
   var h = '<div class="card">';
 
@@ -1136,7 +1157,7 @@ function render() {
     h += '<div class="msg ok"><b>입력할 건이 없습니다.</b> ' +
          (miss.length ? '미입력 ' + miss.length + '건은 모두 넣을 값을 찾지 못했습니다.'
                       : '모든 건에 실제 시간이 채워져 있습니다.') + '</div></div>';
-    out.innerHTML = h + extra + calCard() + (none.length ? noneCard(none) : "");
+    out.innerHTML = h + method + extra + calCard() + (none.length ? noneCard(none) : "");
     bindCal(); bindSort();
     return;
   }
@@ -1150,6 +1171,8 @@ function render() {
   h += '<label class="filt"><input type="checkbox" id="all"' + (ONLY ? "" : " checked") +
        '> 전체 목록도 함께 보기</label>';
   h += '</div>';
+
+  h += method;
 
   /* --- 입력할 목록 --- */
   h += '<div class="card"><h2 style="margin-top:0">입력할 목록 ' +
@@ -1214,6 +1237,24 @@ function bindSort() {
       render();
     };
   });
+}
+
+/* 계산 방법 (접어 둘 수 있게) */
+function methodCard() {
+  return '<details class="card" open style="padding:14px 18px"><summary style="cursor:pointer;font-weight:700;font-size:15px">계산 방법 — 이 결과가 어떻게 나왔나요?</summary>' +
+    '<ol style="margin:10px 0 0 18px;padding:0;line-height:1.9;font-size:13px">' +
+    '<li><b>미입력 찾기</b>: 초과근무확인목록에서 「실제초과 근무시간」의 <b>종료나 시간합이 비어 있는 줄</b>을 찾습니다. ' +
+    '평일은 시작을 비워 둬도 나이스가 근무 종료시각부터 계산하므로, 시작만 빈 줄은 입력된 것으로 봅니다.</li>' +
+    '<li><b>지문 맞추기</b>: 출퇴근자료에서 <b>같은 사람(성명)·같은 날</b>의 지문을 모두 모읍니다.</li>' +
+    '<li><b>넣을 값 정하기</b><br>' +
+    '· 평일 저녁: 근무 종료시각(예: 18:00) <b>뒤에 찍힌 마지막 지문</b> = 종료. 시작은 비워 둡니다.<br>' +
+    '· 평일 아침: <b>출근 지문</b> = 시작, 근무 시작시각 = 종료.<br>' +
+    '· 휴일: <b>첫 지문</b> = 시작, <b>마지막 지문</b> = 종료.</li>' +
+    '<li><b>초과시간 계산</b>: 위 시작~종료를 신청시간 안으로 잘라 「지문 초과시간」을 냅니다. ' +
+    '평일은 <b>1시간을 공제</b>하므로, 초과가 1시간 이하이면 인정 0이라 「넣지 않아도 되는 건」으로 따로 모읍니다.</li>' +
+    '<li><b>입력한 건 확인</b>: 이미 들어 있는 시각이 위 범위(평일 저녁은 근무 종료~마지막 지문, 휴일은 첫~마지막 지문) 안인지 봅니다.</li>' +
+    '</ol><div style="font-size:12px;color:#6b7280;margin-top:6px">각 줄의 「어떻게 나왔나」 칸에 그 줄에서 쓴 지문과 계산이 적혀 있습니다. ' +
+    '「그날 찍힌 지문」에서 <b style="color:#0b4c8c">파란 글자</b>가 넣을 값으로 쓴 지문, 흐린 글자는 근무시간 안이라 뺀 지문입니다.</div></details>';
 }
 
 /* 이미 입력된 건 확인 카드 */
@@ -1426,8 +1467,7 @@ function listTable(rows, onlyMiss, tid) {
           '<th class="grp" colspan="2">' + (onlyMiss ? "나이스에 넣을 시각" : "실제초과 근무시간") + '</th>' +
           (onlyMiss ? '' : th("시간합", "sum", tid, 'rowspan="2" class="grp"')) +
           '<th class="grp fpg" colspan="3">지문</th>' +
-          '<th rowspan="2" style="font-weight:400;color:#6b7280">쓴 지문<br>' +
-          '<span style="font-size:10.5px">범위</span></th>' +
+          '<th rowspan="2" style="font-weight:400;color:#6b7280">어떻게 나왔나</th>' +
           '<th rowspan="2">그날 찍힌 지문</th></tr>' +
           '<tr>' +
           th("시작", "aSt", tid, 'class="grp"') + th("종료", "aEn", tid, 'class="grp"') +
@@ -1467,8 +1507,8 @@ function listTable(rows, onlyMiss, tid) {
       if (!onlyMiss) h += '<td class="bad">' + esc(x.rSum || "__:__") + '</td>';
       h += fpTimes(x);
       // 넣을 값을 못 찾은 줄에서는 비워 둡니다 (사유가 왼쪽 칸에 이미 나옵니다)
-      h += '<td style="font-size:11.5px;color:#6b7280;white-space:normal;max-width:130px">' +
-           (x.fState === "찾음" ? esc(x.rule) : "") + '</td>' + fpCell(x);
+      h += '<td style="font-size:11.5px;color:#374151;white-space:normal;min-width:220px;max-width:340px">' +
+           (x.fState === "찾음" ? esc(howText(x)) : "") + '</td>' + fpCell(x);
     }
     h += '</tr>';
   });
@@ -1524,8 +1564,8 @@ function saveExcel(todo, none, skip, bad) {
     var ws = wb.addWorksheet(name, { views:[{ state:"frozen", ySplit:1 }] });
     var head = ["순번","부서명","직급","성명","일자","요일","휴일","종별",
                 "근무 시작","근무 종료","신청 시작","신청 종료",
-                "넣을 시작","넣을 종료","지문 처음","지문 마지막","초과시간(지문)","쓴 지문 범위","비고","그날 지문 전체"];
-    var wid  = [6, 18, 8, 16, 12, 6, 6, 12, 10, 10, 10, 10, 12, 12, 10, 10, 13, 18, 26, 34];
+                "넣을 시작","넣을 종료","지문 처음","지문 마지막","초과시간(지문)","쓴 지문 범위","어떻게 나왔나","그날 지문 전체"];
+    var wid  = [6, 18, 8, 16, 12, 6, 6, 12, 10, 10, 10, 10, 12, 12, 10, 10, 13, 18, 60, 34];
     head.forEach(function (h, i) {
       var c = ws.getCell(1, i+1);
       c.value = h;
@@ -1568,14 +1608,12 @@ function saveExcel(todo, none, skip, bad) {
   }
 
   sheet("입력할 목록", todo, function (x) {
-    return !x.hol ? x.rule
-         : x.fOnce ? "지문 1개뿐 - 시작시각 확인 필요"
-                   : "지문 " + x.fCnt + "개 (첫 시각 ~ 마지막 시각)";
+    return howText(x);
   }, true);
   if (none && none.length)
     sheet("넣을 값 없는 건", none, function (x) { return x.why || "넣을 값을 찾지 못함"; }, false);
   if (skip && skip.length)
-    sheet("안 넣어도 되는 건", skip, function (x) { return "지문 초과시간 " + hm(x.ot) + " · 평일 1시간 공제 후 0"; }, false);
+    sheet("안 넣어도 되는 건", skip, function (x) { return howText(x); }, false);
   if (bad && bad.length)
     sheet("입력 확인 필요", bad, function (x) { return x.chk.join(" · "); }, false);
 
