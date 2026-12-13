@@ -453,8 +453,11 @@ function analyze(grid, opt) {
     if (!(nm in info)) { info[nm] = { dept: dp, rank: rk }; order.push(nm); }
 
     var key = nm + "\u0001" + d;
-    if (!(key in day)) { day[key] = { sum: 0, max: 0, n: 0, name: nm, date: d }; }
+    if (!(key in day)) { day[key] = { sum: 0, max: 0, n: 0, name: nm, date: d, lines: [] }; }
     day[key].sum += h; day[key].n += 1;
+    day[key].lines.push({ row: i + 1, h: h,                    // 검증용: 원본 몇 행, 그 줄의 시작~종료·시간합
+                          st: cSt >= 0 ? String(row[cSt] == null ? "" : row[cSt]).trim() : "",
+                          en: cEn >= 0 ? String(row[cEn] == null ? "" : row[cEn]).trim() : "" });
     if (h > day[key].max) day[key].max = h;
 
     all.push({ row: i, key: key, h: h,
@@ -486,6 +489,10 @@ function analyze(grid, opt) {
   days.forEach(function (o) {
     o.paid = paid(o);
     o.conflict = (o.sum >= opt.min) !== (o.max >= opt.min);
+    var v = opt.mode === "sum" ? o.sum : o.max;
+    o.why = (opt.mode === "sum" ? (o.n > 1 ? "하루 합계 " : "시간합 ") : (o.n > 1 ? "가장 긴 줄 " : "시간합 ")) + hm(v) +
+            (o.paid ? " ≥ " : " < ") + opt.min + "시간 → " + (o.paid ? "지급" : "지급 안 함") +
+            (o.conflict ? " (합계 기준이면 " + (o.sum >= opt.min ? "지급" : "안 함") + ", 한 줄 기준이면 " + (o.max >= opt.min ? "지급" : "안 함") + ")" : "");
   });
 
   // 근거자료: 지급 대상일에 속한, 실적이 있는 줄
@@ -769,7 +776,7 @@ function buildWorkbook(res, opt) {
 
   /* ---------- 3) 검증표 ---------- */
   var w3 = wb.addWorksheet("검증표");
-  [18, 13, 7, 10, 10, 7, 32].forEach(function (w, i) { w3.getColumn(i + 1).width = w; });
+  [18, 13, 7, 10, 10, 7, 44, 40].forEach(function (w, i) { w3.getColumn(i + 1).width = w; });
 
   w3.getCell("A1").value = "검증표 (제출용 아님)";
   w3.getCell("A1").font = { name: "맑은 고딕", size: 14, bold: true };
@@ -782,7 +789,7 @@ function buildWorkbook(res, opt) {
   w3.getCell("C5").value = res.total * opt.pay; w3.getCell("C5").numFmt = FMT_MONEY;
   w3.getCell("A5").font = { bold: true };
 
-  var head = ["성명", "일자", "줄수", "최장 줄", "합계", "지급", "비고"];
+  var head = ["성명", "일자", "줄수", "최장 줄", "합계", "지급", "판단", "원본 줄 (행 · 시작~종료 · 시간합)"];
   head.forEach(function (t, i) {
     w3.getCell(7, i + 1).value = t;
     styleCell(w3.getCell(7, i + 1), { font: "맑은 고딕", fill: GRAY });
@@ -791,11 +798,13 @@ function buildWorkbook(res, opt) {
   res.days.forEach(function (o, i) {
     var rn = 8 + i;
     [o.name, o.date, o.n, hm(o.max), hm(o.sum), o.paid ? "O" : "-",
-     o.conflict ? "두 기준의 결과가 다름 - 확인 필요" : ""]
+     o.why + (o.conflict ? " - 확인 필요" : ""),
+     (o.lines || []).map(function (l) { return l.row + "행 · " + (l.st || "-") + "~" + (l.en || "-") + " · " + hm(l.h); }).join("\n")]
     .forEach(function (v, k) {
       var c = w3.getCell(rn, k + 1);
       c.value = v;
-      styleCell(c, { font: "맑은 고딕", h: k === 0 || k === 6 ? "left" : "center" });
+      styleCell(c, { font: "맑은 고딕", h: k === 0 || k >= 6 ? "left" : "center" });
+      if (k === 7) c.alignment = { horizontal: "left", vertical: "middle", wrapText: true };
       if (o.conflict) c.fill = fillOf("FFFFF3C4");
       else if (!o.paid) c.font = { name: "맑은 고딕", size: 11, color: { argb: "FF999999" } };
     });
@@ -1147,6 +1156,26 @@ function render() {
                            : '엑셀 파일로 내려받기') + '</button>';
   h += '</div>';
 
+  /* --- 계산 방법 (검증용) --- */
+  var nLines = res.days.reduce(function (a, o) { return a + o.n; }, 0);
+  var paidDays = res.days.filter(function (o) { return o.paid; });
+  // 내역서(사람별 줄)에 실제로 찍히는 ○ 수 — 날짜별 판단과 따로 세어 맞춰 봄
+  var inSheet = {}; listed(res).forEach(function (nm) { inSheet[nm] = 1; });
+  var mtx = paidDays.filter(function (o) { return inSheet[o.name]; }).length;
+  var ex = paidDays[0] || res.days[0];
+  h += '<details class="card" open style="padding:14px 18px"><summary style="cursor:pointer;font-weight:700;font-size:15px">계산 방법 — 이 결과가 어떻게 나왔나요?</summary>' +
+       '<ol style="margin:10px 0 0 18px;padding:0;line-height:1.9;font-size:13px">' +
+       '<li>초과근무확인목록에서 <b>「실제초과 근무시간 &gt; 시간합」(' + colLetter(res.sumCol) + '열)</b>만 씁니다. 신청시간은 쓰지 않습니다. (읽은 줄 ' + nLines + '줄)</li>' +
+       '<li>같은 사람·같은 날 줄이 여러 개면 ' + (opt.mode === "sum" ? '<b>시간합을 모두 더합니다</b> (하루 합계 기준)' : '<b>가장 긴 한 줄</b>만 봅니다 (한 줄 기준)') + '.</li>' +
+       '<li>그 값이 <b>' + opt.min + '시간 이상</b>이면 그날 1건 지급(○)합니다. 하루에 여러 줄이어도 1건입니다.</li>' +
+       '<li>사람별 <b>지급 일수 × ' + opt.pay.toLocaleString() + '원</b> = 급량비, 모두 더하면 총액입니다.</li>' +
+       '</ol>' +
+       (ex ? '<div class="msg info" style="font-size:12.5px;margin:10px 0 0">예) <b>' + esc(ex.name) + ' ' + ex.date + '</b> — ' +
+             (ex.lines || []).map(function (l) { return '원본 ' + l.row + '행 ' + hm(l.h); }).join(', ') + ' → ' + esc(ex.why) + '</div>' : '') +
+       '<div class="msg ' + (mtx === paidDays.length ? 'ok' : 'err') + '" style="font-size:12.5px;margin:8px 0 0">검산: 날짜별 판단에서 지급인 날 <b>' + paidDays.length + '건</b> · 내역서 표에 찍힌 ○ <b>' + mtx + '개</b>' +
+             (mtx === paidDays.length ? ' — 일치' : ' — 다름 (명단에 없는 사람이 빠졌는지 확인)') + ' · ' + mtx + '건 × ' + opt.pay.toLocaleString() + '원 = <b>' + (mtx * opt.pay).toLocaleString() + '원</b></div>' +
+       '<div style="font-size:12px;color:#6b7280;margin-top:6px">아래 「날짜별 내역」에서 날마다 원본 몇 행의 시간을 썼는지와 판단을 볼 수 있습니다. 나이스 화면·원본 파일의 같은 행과 맞춰 보세요.</div></details>';
+
   /* --- 내역서 미리보기 (엑셀에 들어갈 모양 그대로) --- */
   var paidBy = {};
   res.days.forEach(function (o) {
@@ -1201,10 +1230,11 @@ function render() {
        th("성명", "name", SORT.per, "per") +
        th("건수", "cnt", SORT.per, "per") +
        th("금액", "amt", SORT.per, "per") +
-       '<th>지급 일자</th></tr>';
+       '<th>계산</th><th>지급 일자</th></tr>';
   per.forEach(function (r) {
     h += '<tr><td class="nm">' + esc(r.name) + '</td><td>' + r.cnt + '</td><td>' +
-         r.amt.toLocaleString() + '</td><td>' + r.days.join(', ') + '</td></tr>';
+         r.amt.toLocaleString() + '</td><td style="font-size:12px;color:#374151">' + r.cnt + '일 × ' + opt.pay.toLocaleString() + '원 = ' + r.amt.toLocaleString() + '원</td>' +
+         '<td>' + r.days.join(', ') + '</td></tr>';
   });
   h += '</table></div>';
 
@@ -1224,13 +1254,19 @@ function render() {
        th("성명", "name", SORT.day, "day") +
        th("일자", "date", SORT.day, "day") +
        th("줄수", "n", SORT.day, "day") +
+       '<th>원본 줄 (행 · 실제 시작~종료 · 시간합)</th>' +
        '<th>최장 줄</th>' +
        th("합계", "sum", SORT.day, "day") +
-       th("지급", "paid", SORT.day, "day") + '</tr>';
+       th("지급", "paid", SORT.day, "day") + '<th>판단</th></tr>';
   rows.forEach(function (o) {
+    var src = (o.lines || []).map(function (l) {
+      return l.row + '행 · ' + esc(l.st || '-') + '~' + esc(l.en || '-') + ' · ' + hm(l.h);
+    }).join('<br>');
     h += '<tr class="' + (o.conflict ? 'warn' : (o.paid ? '' : 'no')) + '">' +
          '<td class="nm">' + esc(o.name) + '</td><td>' + o.date + '</td><td>' + o.n + '</td>' +
-         '<td>' + hm(o.max) + '</td><td>' + hm(o.sum) + '</td><td>' + (o.paid ? 'O' : '-') + '</td></tr>';
+         '<td style="text-align:left;font-size:12px;white-space:nowrap">' + src + '</td>' +
+         '<td>' + hm(o.max) + '</td><td>' + hm(o.sum) + '</td><td>' + (o.paid ? 'O' : '-') + '</td>' +
+         '<td style="text-align:left;font-size:12px">' + esc(o.why) + '</td></tr>';
   });
   h += '</table></div></div>';
 

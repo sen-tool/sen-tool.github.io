@@ -446,7 +446,7 @@
     <div class="group">소통</div>
     <a href="#feedback" data-id="feedback"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>의견·오류 보내기</a>
   </nav>
-  <div class="foot"><a href="#updates" id="ver" title="업데이트 소식 보기">v1.16.9 · 2026.12.14 08:34 수정</a></div>
+  <div class="foot"><a href="#updates" id="ver" title="업데이트 소식 보기">v1.17.0 · 2026.12.14 08:42 수정</a></div>
 </aside>
 
 <div class="main">
@@ -505,6 +505,14 @@
         <p class="lead">고친 내용을 버전별로 적어 둡니다.</p>
       </header>
       <div class="upd">
+        <div class="upd-item">
+          <div class="upd-v"><b>v1.17.0</b><span>2026.12.14 08:42</span></div>
+          <ul>
+            <li>초과근무 미입력 찾기·특근매식비: 결과를 <b>직접 검증</b>할 수 있게 화면 위에 <b>「계산 방법 — 이 결과가 어떻게 나왔나요?」</b>를 넣음</li>
+            <li>초과근무 미입력 찾기: 줄마다 <b>「어떻게 나왔나」</b> — 확인목록 몇 행, 어느 지문을 써서 무엇을 넣는지, 초과시간 − 공제 1시간 = 인정시간 (엑셀에도 같은 문장)</li>
+            <li>특근매식비: 날짜별 내역에 <b>원본 줄(행 · 실제 시작~종료 · 시간합)</b>과 <b>판단</b>(예: 하루 합계 01:30 ≥ 1시간 → 지급), 사람별 집계에 <b>일수 × 단가 = 금액</b>, 날짜별 판단과 내역서 ○ 수를 맞춰 보는 <b>검산</b> 추가. 엑셀 검증표에도 판단·원본 줄</li>
+          </ul>
+        </div>
         <div class="upd-item">
           <div class="upd-v"><b>v1.16.9</b><span>2026.12.14 08:34</span></div>
           <ul>
@@ -1658,8 +1666,8 @@
   });
 
   (function () {
-    var VERSION = '1.16.9';       // 도구를 고칠 때마다 올리면 예전 화면이 남지 않습니다
-    var UPDATED = '2026.12.14 08:34';  // 고친 날짜 (왼쪽 메뉴 아래에 버전과 함께 표시)
+    var VERSION = '1.17.0';       // 도구를 고칠 때마다 올리면 예전 화면이 남지 않습니다
+    var UPDATED = '2026.12.14 08:42';  // 고친 날짜 (왼쪽 메뉴 아래에 버전과 함께 표시)
     document.getElementById('ver').textContent = 'v' + VERSION + ' · ' + UPDATED + ' 수정';
     var TOOLS = {
       'overtime-meal':    '특근매식비 내역서 만들기',
