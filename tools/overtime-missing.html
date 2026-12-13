@@ -929,9 +929,69 @@ function calcOT(x) {
   if (aS !== null && aE !== null && aE > aS) { st = Math.max(st, aS); en = Math.min(en, aE); }
   return Math.max(0, en - st);
 }
-/* 평일 초과근무는 1시간을 공제하므로, 지문으로 본 초과시간이 1시간 이하면 넣어도 인정시간이 0 → 입력하지 않아도 됨 */
+/* 평일 초과근무는 1시간을 공제하므로, 지문으로 본 초과시간이 1시간 미만이면 넣어도 인정시간이 0 → 입력하지 않아도 됨 */
 var DEDUCT = 60;
-function noNeed(x) { return !x.hol && x.ot != null && x.ot <= DEDUCT; }
+/* 정확히 1시간이면 인정은 0이지만 시간합 1시간이라 특근매식비 대상 → 넣을 목록에 남김 */
+function noNeed(x) { return !x.hol && x.ot != null && x.ot < DEDUCT; }
+
+/* ===================== 특근매식비 (예상) =====================
+   특근매식비 도구와 같은 기준: 실제초과 근무시간 「시간합」(공제 전)을 같은 사람·같은 날끼리 더해
+   기준 시간 이상이면 그날 1건 × 단가.  지금(나이스 그대로)과 넣을 값을 넣은 뒤를 나란히 */
+var MEAL = { pay: 9000, min: 1 };
+try { var _m = JSON.parse(localStorage.getItem("ot-meal-v1") || "null"); if (_m && _m.pay) MEAL = _m; } catch (e) {}
+function mealCalc(rows) {
+  var P = {}, order = [];
+  rows.forEach(function (x) {
+    var nm = bareName(x.name) || "(성명없음)";
+    if (!P[nm]) { P[nm] = { name: nm, now: {}, after: {} }; order.push(nm); }
+    var nowM = x.empty ? 0 : (toMin(x.rSum) || 0);
+    var addM = (x.empty && x.fState === "찾음" && !noNeed(x) && x.ot != null) ? x.ot : 0;
+    P[nm].now[x.date] = (P[nm].now[x.date] || 0) + nowM;
+    P[nm].after[x.date] = (P[nm].after[x.date] || 0) + nowM + addM;
+  });
+  var lim = MEAL.min * 60, tot = { now: 0, after: 0 };
+  var list = order.map(function (nm) {
+    var p = P[nm];
+    var dn = Object.keys(p.now).filter(function (d) { return p.now[d] >= lim; }).sort();
+    var da = Object.keys(p.after).filter(function (d) { return p.after[d] >= lim; }).sort();
+    var add = da.filter(function (d) { return dn.indexOf(d) < 0; });
+    tot.now += dn.length; tot.after += da.length;
+    return { name: nm, now: dn, after: da, add: add, sumAfter: p.after };
+  });
+  return { list: list, tot: tot };
+}
+function mealCard(m) {
+  var pay = MEAL.pay, d2 = function (d) { return +d.slice(8, 10); };
+  var h = '<div class="card"><h2 style="margin-top:0">특근매식비 (예상) ' +
+          '<span style="font-weight:400;color:#6b7280;font-size:12px">넣을 값을 넣었을 때 얼마인지</span></h2>' +
+          '<div style="font-size:12.5px;margin-bottom:8px">단가 <input type="number" id="mPay" value="' + pay + '" step="500" style="width:80px"> 원 · ' +
+          '기준 시간합 <input type="number" id="mMin" value="' + MEAL.min + '" step="0.5" style="width:56px"> 시간 이상 ' +
+          '<span style="color:#6b7280">(특근매식비 도구의 「하루 합계 기준」과 같음)</span></div>' +
+          '<div class="msg info" style="font-size:12.5px">실제초과 근무시간 <b>시간합(공제 전)</b>을 같은 사람·같은 날끼리 더해 <b>' + MEAL.min + '시간 이상</b>이면 그날 1건 × ' + pay.toLocaleString() + '원. ' +
+          '「넣은 뒤」는 아래 입력할 목록의 넣을 값(지문 초과시간)을 넣었다고 보고 계산합니다. 넣지 않아도 되는 건(1시간 미만)은 넣지 않은 것으로 봅니다. ' +
+          '최종 금액은 나이스 입력 후 확인목록을 다시 받아 특근매식비 도구로 만드세요.</div>' +
+          '<div class="scroll"><table class="lst"><thead><tr><th>성명</th><th>지금 (나이스 그대로)</th><th>넣은 뒤</th><th>늘어나는 날</th><th>넣은 뒤 지급 일자</th></tr></thead><tbody>';
+  m.list.forEach(function (r) {
+    h += '<tr><td class="nm">' + esc(r.name) + '</td>' +
+         '<td>' + r.now.length + '일 · ' + (r.now.length * pay).toLocaleString() + '원</td>' +
+         '<td><b>' + r.after.length + '일 · ' + (r.after.length * pay).toLocaleString() + '원</b></td>' +
+         '<td style="color:#0b7a3b">' + (r.add.length ? '+' + r.add.length + '일 (' + r.add.map(d2).join(', ') + '일)' : '') + '</td>' +
+         '<td style="text-align:left;font-size:12px">' + r.after.map(function (d) { return d2(d) + '일(' + hm(r.sumAfter[d]) + ')'; }).join(', ') + '</td></tr>';
+  });
+  h += '<tr class="sum"><td>합계</td><td>' + m.tot.now + '건 · ' + (m.tot.now * pay).toLocaleString() + '원</td>' +
+       '<td><b>' + m.tot.after + '건 · ' + (m.tot.after * pay).toLocaleString() + '원</b></td>' +
+       '<td style="color:#0b7a3b">' + (m.tot.after > m.tot.now ? '+' + (m.tot.after - m.tot.now) + '건 · +' + ((m.tot.after - m.tot.now) * pay).toLocaleString() + '원' : '') + '</td><td></td></tr>';
+  return h + '</tbody></table></div></div>';
+}
+function bindMeal() {
+  ["mPay", "mMin"].forEach(function (id) {
+    if (el(id)) el(id).onchange = function () {
+      var pay = Math.round(+el("mPay").value || 0), min = +el("mMin").value || 0;
+      if (pay > 0 && min > 0) { MEAL = { pay: pay, min: min }; try { localStorage.setItem("ot-meal-v1", JSON.stringify(MEAL)); } catch (e) {} }
+      render();
+    };
+  });
+}
 
 /* 줄마다 「어떻게 나왔나」 — 어느 지문을 써서 무엇을 넣으라고 했는지 한 문장으로 */
 function howText(x) {
@@ -947,7 +1007,8 @@ function howText2(x) {
            (ot ? " · 초과 " + ot + cap : "");
   }
   var net = x.ot == null ? null : Math.max(0, x.ot - DEDUCT);
-  var tail = ot ? " · 초과 " + ot + " − 공제 1:00 = 인정 " + hm(net) + (net === 0 ? " → 넣지 않아도 됨" : "") : "";
+  var tail = ot ? " · 초과 " + ot + " − 공제 1:00 = 인정 " + hm(net) +
+                  (net === 0 ? (x.ot >= DEDUCT ? " (인정은 0이지만 시간합 1시간이라 특근매식비 대상)" : " → 넣지 않아도 됨") : "") : "";
   if (x.autoSt)
     return "평일 · 근무 종료 " + x.fSt + " 뒤 마지막 지문 " + x.fEn + " → 종료 " + x.fEn + " (시작은 비워 두면 나이스가 " + x.fSt + "부터 계산)" + tail;
   return "평일 아침 · 출근 지문 " + x.fSt + " → 시작 " + x.fSt + ", 종료 " + x.fEn + "(근무 시작)" + tail;
@@ -1110,6 +1171,8 @@ function render() {
   var bad   = done.filter(function (x) { return x.chk.length; });
   var extra = doneCard(done, bad) + (skip.length ? skipCard(skip) : "");
   var method = methodCard();
+  var meal = mealCalc(N1.rows);
+  extra = mealCard(meal) + extra;
 
   var h = '<div class="card">';
 
@@ -1151,6 +1214,7 @@ function render() {
        '<div><span class="n">' + none.length + '</span><span class="l">넣을 값 없음</span></div>' +
        '<div><span class="n">' + skip.length + '</span><span class="l">안 넣어도 됨<br>(공제 후 0)</span></div>' +
        '<div><span class="n' + (bad.length ? ' red' : '') + '">' + (done.length - bad.length) + '/' + done.length + '</span><span class="l">입력한 건<br>지문과 맞음</span></div>' +
+       '<div><span class="n" style="color:#0b4c8c">' + (meal.tot.after * MEAL.pay).toLocaleString() + '</span><span class="l">특근매식비(원)<br>넣은 뒤 ' + meal.tot.after + '건</span></div>' +
        '</div>';
 
   if (!todo.length) {
@@ -1158,7 +1222,7 @@ function render() {
          (miss.length ? '미입력 ' + miss.length + '건은 모두 넣을 값을 찾지 못했습니다.'
                       : '모든 건에 실제 시간이 채워져 있습니다.') + '</div></div>';
     out.innerHTML = h + method + extra + calCard() + (none.length ? noneCard(none) : "");
-    bindCal(); bindSort();
+    bindCal(); bindSort(); bindMeal();
     return;
   }
 
@@ -1215,6 +1279,7 @@ function render() {
   bindCal();
 
   bindSort();
+  bindMeal();
 
   if (el("all")) el("all").onchange = function () { ONLY = !this.checked; render(); };
   if (multi) return;
@@ -1251,7 +1316,9 @@ function methodCard() {
     '· 평일 아침: <b>출근 지문</b> = 시작, 근무 시작시각 = 종료.<br>' +
     '· 휴일: <b>첫 지문</b> = 시작, <b>마지막 지문</b> = 종료.</li>' +
     '<li><b>초과시간 계산</b>: 위 시작~종료를 신청시간 안으로 잘라 「지문 초과시간」을 냅니다. ' +
-    '평일은 <b>1시간을 공제</b>하므로, 초과가 1시간 이하이면 인정 0이라 「넣지 않아도 되는 건」으로 따로 모읍니다.</li>' +
+    '평일은 <b>1시간을 공제</b>하므로, 초과가 1시간 미만이면 인정 0이라 「넣지 않아도 되는 건」으로 따로 모읍니다. ' +
+    '(딱 1시간이면 인정은 0이지만 시간합 1시간이라 특근매식비 대상이어서 넣을 목록에 둡니다)</li>' +
+    '<li><b>특근매식비(예상)</b>: 시간합(공제 전)을 같은 사람·같은 날끼리 더해 ' + MEAL.min + '시간 이상이면 1건 × ' + MEAL.pay.toLocaleString() + '원. 지금 나이스 그대로와 넣을 값을 넣은 뒤를 나란히 보여 줍니다.</li>' +
     '<li><b>입력한 건 확인</b>: 이미 들어 있는 시각이 위 범위(평일 저녁은 근무 종료~마지막 지문, 휴일은 첫~마지막 지문) 안인지 봅니다.</li>' +
     '</ol><div style="font-size:12px;color:#6b7280;margin-top:6px">각 줄의 「어떻게 나왔나」 칸에 그 줄에서 쓴 지문과 계산이 적혀 있습니다. ' +
     '「그날 찍힌 지문」에서 <b style="color:#0b4c8c">파란 글자</b>가 넣을 값으로 쓴 지문, 흐린 글자는 근무시간 안이라 뺀 지문입니다.</div></details>';
@@ -1287,8 +1354,8 @@ function doneCard(done, bad) {
 /* 평일 1시간 공제 후 0이라 넣지 않아도 되는 건 */
 function skipCard(skip) {
   return '<div class="card"><h2 style="margin-top:0">넣지 않아도 되는 건 ' +
-         '<span style="font-weight:400;color:#6b7280;font-size:12px">' + skip.length + '건 · 평일 1시간 공제 후 인정시간 0</span></h2>' +
-         '<div class="msg info" style="font-size:12.5px">지문으로 본 초과시간이 <b>1시간 이하</b>인 평일 건입니다 (퇴근이 조금 늦은 경우 등). ' +
+         '<span style="font-weight:400;color:#6b7280;font-size:12px">' + skip.length + '건 · 평일 1시간 미만이라 인정시간 0</span></h2>' +
+         '<div class="msg info" style="font-size:12.5px">지문으로 본 초과시간이 <b>1시간 미만</b>인 평일 건입니다 (퇴근이 조금 늦은 경우 등). 특근매식비 기준(시간합 1시간 이상)에도 못 미칩니다. ' +
          '평일은 1시간을 공제하므로 넣어도 인정시간이 0이라 입력하지 않아도 됩니다.</div>' +
          listTable(skip, true, "skip") + '</div>';
 }
@@ -1616,6 +1683,30 @@ function saveExcel(todo, none, skip, bad) {
     sheet("안 넣어도 되는 건", skip, function (x) { return howText(x); }, false);
   if (bad && bad.length)
     sheet("입력 확인 필요", bad, function (x) { return x.chk.join(" · "); }, false);
+
+  /* 특근매식비 (예상) */
+  var m = mealCalc(N1.rows), wm = wb.addWorksheet("특근매식비(예상)", { views:[{ state:"frozen", ySplit:2 }] });
+  wm.getCell(1, 1).value = "시간합(공제 전)을 같은 사람·같은 날끼리 더해 " + MEAL.min + "시간 이상이면 1건 × " + MEAL.pay.toLocaleString() + "원 · 「넣은 뒤」는 입력할 목록의 넣을 값을 넣었다고 보고 계산";
+  wm.getCell(1, 1).font = { size: 10, color: { argb: "FF6B7280" } };
+  ["성명", "지금 일수", "지금 금액", "넣은 뒤 일수", "넣은 뒤 금액", "늘어나는 날", "넣은 뒤 지급 일자(시간합)"].forEach(function (h, i) {
+    var c = wm.getCell(2, i + 1); c.value = h;
+    c.fill = { type:"pattern", pattern:"solid", fgColor:{ argb:"FF2E5C8A" } };
+    c.font = { color:{ argb:"FFFFFFFF" }, bold:true, size:10 };
+    c.alignment = { horizontal:"center", vertical:"middle" };
+    wm.getColumn(i + 1).width = [16, 10, 12, 12, 13, 22, 60][i];
+  });
+  m.list.concat([{ name: "합계", now: { length: m.tot.now }, after: { length: m.tot.after }, add: null }]).forEach(function (r, i) {
+    var row = wm.getRow(i + 3);
+    [r.name, r.now.length, r.now.length * MEAL.pay, r.after.length, r.after.length * MEAL.pay,
+     r.add ? (r.add.length ? "+" + r.add.length + "일 (" + r.add.map(function (d) { return +d.slice(8, 10); }).join(", ") + "일)" : "") : "+" + (m.tot.after - m.tot.now) + "건",
+     r.add ? r.after.map(function (d) { return +d.slice(8, 10) + "일(" + hm(r.sumAfter[d]) + ")"; }).join(", ") : ""].forEach(function (v, k) {
+      var c = row.getCell(k + 1); c.value = v;
+      c.border = { top:t, left:t, bottom:t, right:t };
+      c.alignment = { horizontal: k === 0 || k >= 5 ? "left" : "center", vertical:"middle", wrapText: k === 6 };
+      if (k === 2 || k === 4) c.numFmt = "#,##0";
+      if (!r.add) c.font = { bold: true };
+    });
+  });
 
   /* 전체 목록도 참고로 한 장 */
   var ws3 = wb.addWorksheet("전체 목록", { views:[{ state:"frozen", ySplit:1 }] });
