@@ -909,6 +909,30 @@ function calcOT(x) {
   if (aS !== null && aE !== null && aE > aS) { st = Math.max(st, aS); en = Math.min(en, aE); }
   return Math.max(0, en - st);
 }
+/* 평일 초과근무는 1시간을 공제하므로, 지문으로 본 초과시간이 1시간 이하면 넣어도 인정시간이 0 → 입력하지 않아도 됨 */
+var DEDUCT = 60;
+function noNeed(x) { return !x.hol && x.ot != null && x.ot <= DEDUCT; }
+
+/* 이미 입력된 건이 지문과 맞는지: 입력한 시각이 지문으로 확인되는 범위 안인지 봄
+   휴일      : 첫 지문 ≤ 시작, 종료 ≤ 마지막 지문
+   평일 저녁 : 근무 종료시각 ≤ 시작, 종료 ≤ 마지막 지문
+   평일 아침 : 첫 지문 ≤ 시작, 종료 ≤ 근무 시작시각 */
+function checkEntered(x) {
+  if (x.empty || !N2) return [];
+  if (x.fState === "없음") return ["그날 지문 기록이 없습니다"];
+  var rS = toMin(x.rSt), rE = toMin(x.rEn), pS = toMin(x.pSt), pE = toMin(x.pEn);
+  var aS = toMin(x.aSt), aE = toMin(x.aEn), dI = toMin(x.dIn), dO = toMin(x.dOut);
+  var last = dO !== null ? dO : dI, msg = [];
+  var morning = !x.hol && ((aE !== null && pS !== null) ? (aE <= pS) : false);
+  if (x.hol || morning) {
+    if (rS !== null && dI !== null && rS < dI) msg.push("시작 " + x.rSt + "이 첫 지문 " + x.dIn + "보다 이릅니다");
+  } else if (rS !== null && pE !== null && rS < pE) msg.push("시작 " + x.rSt + "이 근무 종료 " + x.pEn + "보다 이릅니다");
+  if (morning) {
+    if (rE !== null && pS !== null && rE > pS) msg.push("종료 " + x.rEn + "이 근무 시작 " + x.pSt + "보다 늦습니다");
+  } else if (rE !== null && last !== null && rE > last) msg.push("종료 " + x.rEn + "이 마지막 지문 " + (x.dOut || x.dIn) + "보다 늦습니다");
+  return msg;
+}
+
 function hm(min) { return min == null ? "" : pad(Math.floor(min / 60)) + ":" + pad(min % 60); }
 
 /* 달력에서 평일(근무일)·휴일 수 */
@@ -1037,8 +1061,14 @@ function render() {
   attach(N1, N2);
 
   var miss  = N1.rows.filter(function (x) { return x.empty; });
-  var todo  = miss.filter(function (x) { return x.fState === "찾음"; });   // 넣을 값이 나온 것
+  var found = miss.filter(function (x) { return x.fState === "찾음"; });   // 넣을 값이 나온 것
+  var skip  = found.filter(noNeed);                                          // 평일 1시간 공제 후 0 → 안 넣어도 됨
+  var todo  = found.filter(function (x) { return !noNeed(x); });
   var none  = miss.filter(function (x) { return x.fState !== "찾음"; });   // 신청시간 안에 지문이 없는 것
+  var done  = N1.rows.filter(function (x) { return !x.empty; });           // 이미 입력된 건
+  done.forEach(function (x) { x.chk = checkEntered(x); });
+  var bad   = done.filter(function (x) { return x.chk.length; });
+  var extra = doneCard(done, bad) + (skip.length ? skipCard(skip) : "");
 
   var h = '<div class="card">';
 
@@ -1078,20 +1108,23 @@ function render() {
        '<div><span class="n red">' + miss.length + '</span><span class="l">나이스 미입력</span></div>' +
        '<div><span class="n" style="color:#0b7a3b">' + todo.length + '</span><span class="l">넣을 값 찾음</span></div>' +
        '<div><span class="n">' + none.length + '</span><span class="l">넣을 값 없음</span></div>' +
+       '<div><span class="n">' + skip.length + '</span><span class="l">안 넣어도 됨<br>(공제 후 0)</span></div>' +
+       '<div><span class="n' + (bad.length ? ' red' : '') + '">' + (done.length - bad.length) + '/' + done.length + '</span><span class="l">입력한 건<br>지문과 맞음</span></div>' +
        '</div>';
 
   if (!todo.length) {
     h += '<div class="msg ok"><b>입력할 건이 없습니다.</b> ' +
          (miss.length ? '미입력 ' + miss.length + '건은 모두 넣을 값을 찾지 못했습니다.'
                       : '모든 건에 실제 시간이 채워져 있습니다.') + '</div></div>';
-    out.innerHTML = h + calCard() + (none.length ? noneCard(none) : "");
-    bindCal();
+    out.innerHTML = h + extra + calCard() + (none.length ? noneCard(none) : "");
+    bindCal(); bindSort();
     return;
   }
 
   h += '<div class="msg ok">' +
        '<b>나이스에는 비어 있는데 지문 기록이 있는 건이 ' + todo.length + '건입니다.</b><br>' +
-       '아래 <b>파란 칸</b>의 시각을 나이스에 그대로 넣으시면 됩니다.</div>';
+       '아래 <b>파란 칸</b>의 시각을 나이스에 그대로 넣으시면 됩니다.' +
+       (skip.length ? '<br>평일 1시간 공제 후 인정시간이 0인 ' + skip.length + '건은 넣지 않아도 되어 아래 따로 모았습니다.' : '') + '</div>';
   h += '<button class="go" id="dl"' + (multi ? " disabled" : "") + '>' +
        (multi ? "여러 달이 섞여 있어 내려받을 수 없습니다" : "엑셀로 내려받기") + '</button>';
   h += '<label class="filt"><input type="checkbox" id="all"' + (ONLY ? "" : " checked") +
@@ -1110,6 +1143,9 @@ function render() {
        '<span><i style="background:#f3faf4"></i>지문 초과시간 = 평일은 근무 종료 후(아침은 시작 전), 휴일은 첫~마지막 지문 · 신청시간 안 · 1시간 공제 전</span>' +
        '<span style="font-family:Consolas,monospace"><b style="color:#0b4c8c;background:#dceeff;padding:1px 5px;border-radius:3px">21:34</b> 넣을 값&nbsp;&nbsp;<span style="color:#5b636c">13:20</span> 중간 시각&nbsp;&nbsp;<span style="color:#9aa4b0">08:15</span> 안 쓴 지문</span>' +
        '</div></div>';
+
+  /* --- 이미 입력한 건 확인 · 안 넣어도 되는 건 --- */
+  h += extra;
 
   /* --- 지문도 없는 건 --- */
   if (none.length) h += noneCard(none);
@@ -1135,6 +1171,20 @@ function render() {
   bindColBar();
   bindCal();
 
+  bindSort();
+
+  if (el("all")) el("all").onchange = function () { ONLY = !this.checked; render(); };
+  if (multi) return;
+  el("dl").onclick = function () {
+    var b = el("dl");
+    b.disabled = true; b.textContent = "만드는 중...";
+    saveExcel(todo, none, skip, bad).then(function () { b.disabled = false; b.textContent = "엑셀로 내려받기"; })
+      .catch(function (e) { b.disabled = false; b.textContent = "엑셀로 내려받기";
+                            alert("파일을 만들지 못했습니다.\n" + e.message); });
+  };
+}
+
+function bindSort() {
   Array.prototype.forEach.call(document.querySelectorAll("th.srt"), function (e) {
     e.onclick = function () {
       var tid = e.getAttribute("data-tid"), k = e.getAttribute("data-k");
@@ -1144,16 +1194,42 @@ function render() {
       render();
     };
   });
+}
 
-  if (el("all")) el("all").onchange = function () { ONLY = !this.checked; render(); };
-  if (multi) return;
-  el("dl").onclick = function () {
-    var b = el("dl");
-    b.disabled = true; b.textContent = "만드는 중...";
-    saveExcel(todo, none).then(function () { b.disabled = false; b.textContent = "엑셀로 내려받기"; })
-      .catch(function (e) { b.disabled = false; b.textContent = "엑셀로 내려받기";
-                            alert("파일을 만들지 못했습니다.\n" + e.message); });
-  };
+/* 이미 입력된 건 확인 카드 */
+function doneCard(done, bad) {
+  if (!done.length) return "";
+  var h = '<div class="card"><h2 style="margin-top:0">이미 입력한 건 확인 ' +
+          '<span style="font-weight:400;color:#6b7280;font-size:12px">나이스에 들어 있는 ' + done.length + '건을 지문과 맞춰 봄</span></h2>';
+  if (!bad.length) {
+    return h + '<div class="msg ok"><b>' + done.length + '건 모두 지문과 맞습니다.</b> ' +
+           '입력한 시작·종료 시각이 모두 지문으로 확인되는 범위 안입니다.</div></div>';
+  }
+  h += '<div class="msg warn"><b>' + done.length + '건 중 ' + bad.length + '건은 확인이 필요합니다.</b> ' +
+       '(나머지 ' + (done.length - bad.length) + '건은 지문과 맞습니다)<br>' +
+       '입력한 시각이 지문으로 확인되는 범위를 벗어났습니다. 평일 저녁은 근무 종료시각부터 마지막 지문까지, ' +
+       '휴일은 첫 지문부터 마지막 지문까지가 맞는 범위입니다.</div>';
+  h += '<div class="scroll"><table class="lst"><thead><tr>' +
+       '<th>순번</th><th>성명</th><th>일자</th><th>요일</th><th>입력한 시작</th><th>입력한 종료</th><th>시간합</th>' +
+       '<th>근무시간</th><th>지문 처음</th><th>지문 마지막</th><th>확인할 내용</th><th>그날 찍힌 지문</th></tr></thead><tbody>';
+  bad.forEach(function (x) {
+    h += '<tr><td>' + esc(x.no) + '</td><td class="nm">' + esc(x.name) + '</td><td>' + x.date + '</td>' +
+         '<td>' + x.wd + (x.hol ? " ·휴" : "") + '</td><td class="t">' + esc(x.rSt) + '</td><td class="t">' + esc(x.rEn) + '</td>' +
+         '<td class="t">' + esc(x.rSum) + '</td><td class="t">' + esc((x.pSt || "") + (x.pEn ? "~" + x.pEn : "")) + '</td>' +
+         '<td class="t fpt">' + esc(x.dIn || "-") + '</td><td class="t fpt">' + esc(x.dOut || "-") + '</td>' +
+         '<td style="color:#b45309;white-space:normal;max-width:260px">' + esc(x.chk.join(" · ")) + '</td>' +
+         '<td class="fp">' + esc(x.fAll || "-") + '</td></tr>';
+  });
+  return h + '</tbody></table></div></div>';
+}
+
+/* 평일 1시간 공제 후 0이라 넣지 않아도 되는 건 */
+function skipCard(skip) {
+  return '<div class="card"><h2 style="margin-top:0">넣지 않아도 되는 건 ' +
+         '<span style="font-weight:400;color:#6b7280;font-size:12px">' + skip.length + '건 · 평일 1시간 공제 후 인정시간 0</span></h2>' +
+         '<div class="msg info" style="font-size:12.5px">지문으로 본 초과시간이 <b>1시간 이하</b>인 평일 건입니다 (퇴근이 조금 늦은 경우 등). ' +
+         '평일은 1시간을 공제하므로 넣어도 인정시간이 0이라 입력하지 않아도 됩니다.</div>' +
+         listTable(skip, true, "skip") + '</div>';
 }
 
 /* 파일 앞부분을 보여줘 어느 열이 무엇인지 눈으로 확인하게 합니다 */
@@ -1418,7 +1494,7 @@ function cell(v, state, once) {
 })();
 
 /* ===================== 엑셀 ===================== */
-function saveExcel(todo, none) {
+function saveExcel(todo, none, skip, bad) {
   var wb = new ExcelJS.Workbook();
   var t = { style:"thin", color:{ argb:"FFCCCCCC" } };
 
@@ -1473,6 +1549,10 @@ function saveExcel(todo, none) {
   }, true);
   if (none && none.length)
     sheet("넣을 값 없는 건", none, function (x) { return x.why || "넣을 값을 찾지 못함"; }, false);
+  if (skip && skip.length)
+    sheet("안 넣어도 되는 건", skip, function (x) { return "지문 초과시간 " + hm(x.ot) + " · 평일 1시간 공제 후 0"; }, false);
+  if (bad && bad.length)
+    sheet("입력 확인 필요", bad, function (x) { return x.chk.join(" · "); }, false);
 
   /* 전체 목록도 참고로 한 장 */
   var ws3 = wb.addWorksheet("전체 목록", { views:[{ state:"frozen", ySplit:1 }] });
