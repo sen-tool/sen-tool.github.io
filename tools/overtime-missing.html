@@ -488,6 +488,7 @@ function readNeis(grid) {
       pSt: hhmm(g[c.pSt]), pEn: hhmm(g[c.pEn]),
       rSt: rSt, rEn: rEn, rSum: rSum,
       empty: empty, needSt: needSt, needEn: needEn,
+      sumBlank: rSum === "" || rSum === "00:00" || rSum.indexOf("_") >= 0,
       fSt: "", fEn: "", fState: "", fCnt: 0, fOnce: false
     });
   }
@@ -751,6 +752,8 @@ function applyCal(n) {
     var h = isHolDay(x.date);
     x.hol = x.holNeis || h;
     x.holCal = !x.holNeis && h;        // 나이스에는 평일로 신청했지만 달력상 휴일
+    /* 평일은 실제초과근무 시작을 비워 둬도 나이스가 근무 종료시각부터 계산함 → 종료·시간합이 있으면 입력된 것 */
+    x.empty = x.needEn || x.sumBlank || (x.needSt && x.hol);
   });
 }
 function calCard() {
@@ -817,7 +820,7 @@ function attach(neis, fp) {
   neis.rows.forEach(function (x) {
     x.fSt = ""; x.fEn = ""; x.fState = ""; x.fCnt = 0; x.fOnce = false;
     x.fAll = ""; x.fOut = 0; x.fId = ""; x.rule = ""; x.fUsed = []; x.why = "";
-    x.dIn = ""; x.dOut = ""; x.ot = null;
+    x.dIn = ""; x.dOut = ""; x.ot = null; x.autoSt = false;
     if (!fp) return;
 
     var rec = fp.map[bareName(x.name) + "\u0001" + x.date];
@@ -887,8 +890,8 @@ function attach(neis, fp) {
         x.rule = "출근 지문 ~ 근무 시작 " + mEnd;
       } else {
         var eSt = pE !== null && aS !== null ? (aS > pE ? x.aSt : x.pEn) : (pE !== null ? x.pEn : x.aSt);
-        x.fSt = eSt; x.fEn = inRange[inRange.length - 1].t; x.fOnce = false;
-        x.rule = "근무 종료 " + eSt + " ~ 마지막 지문";
+        x.fSt = eSt; x.fEn = inRange[inRange.length - 1].t; x.fOnce = false; x.autoSt = true;
+        x.rule = "시작은 비워 둠(나이스가 " + eSt + "부터 계산) · 종료 = 마지막 지문";
       }
       x.fState = "찾음";
       x.ot = calcOT(x);
@@ -1025,7 +1028,7 @@ function take(which, f) {
       var grid = picked.grid;
       if (which === 2) { SHEETS = wb; SHEETNAME = picked.name; }
       if (which === 1) {
-        N1 = readNeis(grid); CALSET = {};
+        N1 = readNeis(grid); CALSET = {}; applyCal(N1);   // 평일 시작 비움은 입력된 것으로 셈
         var m = N1.rows.filter(function (x) { return x.empty; }).length;
         mark(el("dz1"), f.name, "전체 " + N1.rows.length + "건 · 미입력 " + m + "건");
       } else {
@@ -1231,7 +1234,7 @@ function doneCard(done, bad) {
        '<th>근무시간</th><th>지문 처음</th><th>지문 마지막</th><th>확인할 내용</th><th>그날 찍힌 지문</th></tr></thead><tbody>';
   bad.forEach(function (x) {
     h += '<tr><td>' + esc(x.no) + '</td><td class="nm">' + esc(x.name) + '</td><td>' + x.date + '</td>' +
-         '<td>' + x.wd + (x.hol ? " ·휴" : "") + '</td><td class="t">' + esc(x.rSt) + '</td><td class="t">' + esc(x.rEn) + '</td>' +
+         '<td>' + x.wd + (x.hol ? " ·휴" : "") + '</td><td class="t">' + (x.needSt ? '<span style="color:#9aa4b0">비움(자동)</span>' : esc(x.rSt)) + '</td><td class="t">' + esc(x.rEn) + '</td>' +
          '<td class="t">' + esc(x.rSum) + '</td><td class="t">' + esc((x.pSt || "") + (x.pEn ? "~" + x.pEn : "")) + '</td>' +
          '<td class="t fpt">' + esc(x.dIn || "-") + '</td><td class="t fpt">' + esc(x.dOut || "-") + '</td>' +
          '<td style="color:#b45309;white-space:normal;max-width:260px">' + esc(x.chk.join(" · ")) + '</td>' +
@@ -1447,14 +1450,16 @@ function listTable(rows, onlyMiss, tid) {
          '<td class="t">' + esc(x.aEn || "-") + '</td>';
 
     if (!x.empty) {
-      h += '<td class="t">' + esc(x.rSt) + '</td><td class="t">' + esc(x.rEn) + '</td>';
+      h += (x.needSt ? '<td class="t" style="color:#9aa4b0;font-size:11.5px">비움(자동)</td>' : '<td class="t">' + esc(x.rSt) + '</td>') +
+           '<td class="t">' + esc(x.rEn) + '</td>';
       if (!onlyMiss) h += '<td class="t">' + esc(x.rSum) + '</td>';
       h += fpTimes(x) + '<td></td><td class="fp">' + esc(x.fAll || "-") + '</td>';
     } else {
       if (x.fState !== "찾음" && x.needSt && x.needEn) {
         h += '<td class="none" colspan="2">' + esc(x.why || "넣을 값을 찾지 못했습니다") + '</td>';
       } else {
-        h += (x.needSt ? cell(x.fSt, x.fState, x.fOnce)
+        h += (x.needSt ? (x.autoSt ? '<td class="t" style="color:#9aa4b0;font-size:11.5px" title="평일은 비워 둬도 나이스가 근무 종료시각(' + esc(x.fSt) + ')부터 계산합니다">비워 둠</td>'
+                                   : cell(x.fSt, x.fState, x.fOnce))
                        : '<td class="t done">' + esc(x.rSt) + '</td>') +
              (x.needEn ? cell(x.fEn, x.fState, false)
                        : '<td class="t done">' + esc(x.rEn) + '</td>');
@@ -1533,7 +1538,7 @@ function saveExcel(todo, none, skip, bad) {
       var r = ws.getRow(i+2);
       [x.no, x.dept, x.rank, x.name, x.date, x.wd, x.holCal ? "O(달력)" : x.hol ? "O" : "", x.kind,
        x.pSt, x.pEn, x.aSt, x.aEn,
-       x.needSt ? x.fSt : x.rSt, x.needEn ? x.fEn : x.rEn,
+       x.needSt ? (x.autoSt ? "비워 둠" : x.fSt) : x.rSt, x.needEn ? x.fEn : x.rEn,
        x.dIn, x.dOut, hm(x.ot),
        (x.fState === "찾음" ? x.rule : ""), memoOf(x), x.fAll].forEach(function (v, k) {
         var c = r.getCell(k+1);
@@ -1543,7 +1548,9 @@ function saveExcel(todo, none, skip, bad) {
         if (k >= 17) c.font = { size: 10, color: { argb:"FF6B7280" } };
         if (k === 16 && v) c.font = { bold:true, color:{ argb:"FF0B7A3B" } };
         c.border = { top:t, left:t, bottom:t, right:t };
-        if ((k === 12 && x.needSt) || (k === 13 && x.needEn)) {
+        if (k === 12 && x.autoSt) {
+          c.font = { size: 10, color: { argb:"FF9AA4B0" } };
+        } else if ((k === 12 && x.needSt) || (k === 13 && x.needEn)) {
           if (v && blue) {
             c.fill = { type:"pattern", pattern:"solid", fgColor:{ argb:"FFE8F4FF" } };
             c.font = { bold:true, color:{ argb:"FF0B4C8C" }, size:11 };
@@ -1587,7 +1594,7 @@ function saveExcel(todo, none, skip, bad) {
   });
   N1.rows.forEach(function (x, i) {
     var r = ws3.getRow(i+2);
-    var st = x.empty ? x.fSt : x.rSt, en = x.empty ? x.fEn : x.rEn;
+    var st = x.empty ? (x.autoSt ? "비워 둠" : x.fSt) : (x.needSt ? "비움(자동)" : x.rSt), en = x.empty ? x.fEn : x.rEn;
     var stat = !x.empty ? "" : (x.fState === "찾음" ? "지문에서 찾음" : "지문 없음");
     [x.no, x.name, x.date, x.wd, x.holCal ? "O(달력)" : x.hol ? "O" : "", x.kind, x.aSt, x.aEn,
      st, en, x.rSum, x.dIn, x.dOut, hm(x.ot), stat].forEach(function (v, k) {
