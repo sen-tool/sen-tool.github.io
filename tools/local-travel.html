@@ -1143,6 +1143,34 @@ function fitPrint(ws){
   ws.pageSetup = ps;
 }
 
+/* 관내여비대상목록 시트: 페이지 나누기 미리보기로 열리게, 시작일자·종료일자·지급액 열은 「###」이 안 보이게 넉넉히 */
+function targetLook(ws){
+  try { ws.views = [{ state: "normal", style: "pageBreakPreview", zoomScale: 100, zoomScaleNormal: 100 }]; } catch (e) {}
+  var cols = {};
+  for (var r = 1; r <= Math.min(4, ws.rowCount || 4); r++){
+    for (var c = 1; c <= (ws.columnCount || 0); c++){
+      var t = norm(ws.getCell(r, c).value);
+      if (t === "시작일자" || t === "종료일자") cols[c] = "date";
+      else if (t === "지급액" || t === "금액") cols[c] = "money";
+    }
+  }
+  Object.keys(cols).forEach(function(c){
+    var maxLen = 0, size = 11;
+    ws.eachRow({ includeEmpty: false }, function(row, rn){
+      var cell = row.getCell(+c), v = cell.value;
+      if (v && typeof v === "object" && v.result !== undefined) v = v.result;
+      if (cell.font && cell.font.size) size = Math.max(size, cell.font.size);
+      var txt = v instanceof Date ? "2026-12-31" : typeof v === "number" ? won(Math.round(v)) : String(v == null ? "" : v);
+      if (rn > 2 && txt.length > maxLen) maxLen = txt.length;
+    });
+    var need = (cols[c] === "date" ? Math.max(maxLen, 10) + 4 : Math.max(maxLen, 7) + 5) * size / 11;
+    var col = ws.getColumn(+c);
+    if (!col.width || col.width < need) col.width = Math.ceil(need * 10) / 10;
+  });
+  fitPrint(ws);   // 넓힌 너비로 인쇄 방향·쪽 맞춤 다시
+  return ws;
+}
+
 /* 넣어 둔 파일들의 시트를 결과에 붙입니다 */
 function attachSheets(wb){
   // 순서대로 붙입니다 : 관내여비대상목록 → 근무상황부
@@ -1150,7 +1178,7 @@ function attachSheets(wb){
   if (T1_BUF){
     step = step.then(function(){
       return new ExcelJS.Workbook().xlsx.load(T1_BUF.slice(0)).then(function(w){
-        copySheet(w.worksheets[0], wb, "관내여비대상목록");
+        targetLook(copySheet(w.worksheets[0], wb, "관내여비대상목록"));
       }).catch(function(){});
     });
   }
