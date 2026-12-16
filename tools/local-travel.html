@@ -1328,6 +1328,25 @@ function fitMoney(wb){
   return wb;
 }
 
+/* 지난달 파일을 틀로 쓰면 수식 칸에 지난달 계산 결과가 저장된 채 남아,
+   다시 계산하지 않는 프로그램(한글 오피스·미리보기 등)에서 지난달 금액이 보임 →
+   모든 수식 칸의 저장된 결과를 지우고, 파일을 열 때 전부 다시 계산하도록 표시 */
+function freshCalc(wb){
+  wb.worksheets.forEach(function(ws){
+    ws.eachRow({ includeEmpty: false }, function(row){
+      row.eachCell({ includeEmpty: false }, function(cell){
+        var v = cell.value;
+        if (!v || typeof v !== "object") return;
+        if (typeof v.formula === "string") cell.value = { formula: v.formula };
+        else if (typeof v.sharedFormula === "string") cell.value = { sharedFormula: v.sharedFormula };
+      });
+    });
+  });
+  wb.calcProperties = wb.calcProperties || {};
+  wb.calcProperties.fullCalcOnLoad = true;
+  return wb;
+}
+
 /* 모든 시트: 숫자·날짜가 칸보다 길면 엑셀이 「###」으로 보여 줌 → 그 열을 값이 들어갈 만큼만 넓힘 (글자는 넘쳐 보여서 해당 없음) */
 function fitNumbers(wb){
   wb.worksheets.forEach(function(ws){
@@ -2058,7 +2077,7 @@ function render(){
     var base = (TPL && TPL_BUF)
       ? fillTemplate(TPL_BUF.slice(0), ROWS, TPL, META)
       : Promise.resolve(makeWorkbook(ROWS, META));
-    var job = base.then(fitMoney).then(attachSheets).then(fitNumbers).then(function(w){ return w.xlsx.writeBuffer(); });
+    var job = base.then(fitMoney).then(attachSheets).then(fitNumbers).then(freshCalc).then(function(w){ return w.xlsx.writeBuffer(); });
     job.then(function(buf){
       var blob = new Blob([buf], {type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
       var a = document.createElement("a");

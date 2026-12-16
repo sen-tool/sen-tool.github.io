@@ -766,6 +766,13 @@ function save() {
     // 오른쪽 표(학교회계전출금)는 값만 비움 (직접 채움)
     if (el('clear2').checked && L.amt2 && L.sum2) for (var r2 = first; r2 < L.sum2; r2++) for (var c2 = L.amt2 - 2; c2 <= L.amt2 + 1; c2++) ws.getCell(r2, c2).value = null;
     wb.views = [{ activeTab: 0, firstSheet: 0, visibility: 'visible' }];
+    // 지난달 파일에 저장된 계산 결과(합계·반올림 등)가 남지 않게 지우고, 열 때 다시 계산하도록
+    wb.worksheets.forEach(function (w) { w.eachRow(function (row) { row.eachCell(function (c) {
+      var v = c.value; if (!v || typeof v !== 'object') return;
+      if (typeof v.formula === 'string') c.value = { formula: v.formula };
+      else if (typeof v.sharedFormula === 'string') c.value = { sharedFormula: v.sharedFormula };
+    }); }); });
+    wb.calcProperties = wb.calcProperties || {}; wb.calcProperties.fullCalcOnLoad = true;
     return wb.xlsx.writeBuffer();
   }).then(function (out) {
     var blob = new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
