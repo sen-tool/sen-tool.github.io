@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<title>초과근무 미입력 찾기</title>
+<title>초과근무 계산하기</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <style>
   * { box-sizing:border-box; }
@@ -144,10 +144,10 @@ body { font-family: "Pretendard Variable", Pretendard, "Malgun Gothic", "맑은 
 <body>
 <div class="wrap">
 
-  <h1>초과근무 미입력 찾기 <span class="ver">2026-09-07</span></h1>
+  <h1>초과근무 계산하기 <span class="ver">2026-09-07</span></h1>
   <div class="sub">
-    나이스 초과근무확인목록에서 <b>실제 근무시간이 비어 있는 건</b>을 골라내고,
-    출퇴근자료(지문 기록)에서 그 사람 그 날의 기록을 찾아 <b>나이스에 넣을 시각</b>을 뽑아 줍니다.<br>
+    나이스 초과근무확인목록과 출퇴근자료(지문 기록)로 <b>사람별 초과근무 시간</b>을 계산하고,
+    실제 근무시간이 비어 있는 건은 그 사람 그 날의 지문을 찾아 <b>나이스에 넣을 시각</b>을 뽑아 줍니다.<br>
     두 파일을 번갈아 보며 손으로 대조하던 작업을 대신합니다.
   </div>
 
@@ -1006,6 +1006,101 @@ function personCard(pc) {
        '<td class="t"><b>' + hm(pc.tot.net) + '</b></td><td class="t">' + hm(pc.tot.neis) + '</td><td class="t">' + diff(pc.tot.ot, pc.tot.neis) + '</td></tr>';
   return h + '</tbody></table></div></div>';
 }
+/* 엑셀 첫 시트: 위는 사람별 요약(근거 줄을 SUMIF로 더하는 수식), 아래는 날짜별 근거.
+   시간은 엑셀 시간 값([h]:mm)이라 24시간이 넘어도 제대로 더해짐 */
+function personSheet(wb) {
+  var pc = personCalc(N1.rows), ws = wb.addWorksheet("사람별 초과근무", { views:[{ state:"normal" }] });
+  var thin = { style:"thin", color:{ argb:"FFBFC5CC" } }, B = { top:thin, left:thin, bottom:thin, right:thin };
+  var HEAD = { type:"pattern", pattern:"solid", fgColor:{ argb:"FF2E5C8A" } };
+  var T = function (min) { return min / 1440; }, TF = "[h]:mm";
+  var ym = (N1.months[0] || "").split("-");
+  [16, 12, 7, 13, 15, 11, 11, 12, 9, 70].forEach(function (w, i) { ws.getColumn(i + 1).width = w; });
+  ws.mergeCells(1, 1, 1, 10);
+  ws.getCell(1, 1).value = "사람별 초과근무 시간 (지문 기준)" + (ym[0] ? " — " + ym[0] + "년 " + (+ym[1]) + "월" : "");
+  ws.getCell(1, 1).font = { size: 15, bold: true };
+  ws.mergeCells(2, 1, 2, 10);
+  ws.getCell(2, 1).value = "초과근무를 신청한 건만 · 지문 초과 = 지문으로 본 초과시간(평일은 근무 종료~마지막 지문, 휴일은 첫~마지막 지문, 신청시간 안) · " +
+                           "인정 = 평일 1시간 공제, 휴일 그대로 · 나이스 시간합 = 확인목록의 실제초과 시간합(공제 전) · 위 합계는 아래 근거를 더한 수식입니다";
+  ws.getCell(2, 1).font = { size: 10, color:{ argb:"FF6B7280" } };
+  ws.getCell(2, 1).alignment = { wrapText: true, vertical: "top" };
+  ws.getRow(2).height = 30;
+
+  var n = pc.list.length, sumHead = 4, s0 = 5, sEnd = s0 + n - 1, sTot = sEnd + 1;
+  var gHead = sTot + 3, g0 = gHead + 1;
+  var rows = [];
+  pc.list.forEach(function (p) { p.days.slice().sort(function (a, b) { return a.x.date < b.x.date ? -1 : 1; }).forEach(function (d) { rows.push({ p: p, d: d }); }); });
+  var gEnd = g0 + Math.max(rows.length, 1) - 1;
+  function rng(col) { return "$" + col + "$" + g0 + ":$" + col + "$" + gEnd; }
+
+  /* 요약 */
+  ["성명", "신청 건수", "지문 있는 날", "지문 초과", "인정(평일 −1시간)", "나이스 시간합", "차이(지문 − 나이스)"].forEach(function (h, i) {
+    var c = ws.getCell(sumHead, i + 1); c.value = h; c.fill = HEAD; c.border = B;
+    c.font = { color:{ argb:"FFFFFFFF" }, bold:true, size:10 }; c.alignment = { horizontal:"center", vertical:"middle", wrapText:true };
+  });
+  ws.getRow(sumHead).height = 30;
+  function diffText(a, b) { var d = a - b; return (d < 0 ? "−" : "+") + hm(Math.abs(d)); }
+  pc.list.forEach(function (p, i) {
+    var r = s0 + i, row = ws.getRow(r), A = "A" + r;
+    row.getCell(1).value = p.name;
+    row.getCell(2).value = { formula: "COUNTIF(" + rng("A") + "," + A + ")", result: p.n };
+    row.getCell(3).value = { formula: "COUNTIFS(" + rng("A") + "," + A + "," + rng("E") + ",\"<>-\")", result: p.fp };
+    row.getCell(4).value = { formula: "SUMIF(" + rng("A") + "," + A + "," + rng("F") + ")", result: T(p.ot) };
+    row.getCell(5).value = { formula: "SUMIF(" + rng("A") + "," + A + "," + rng("G") + ")", result: T(p.net) };
+    row.getCell(6).value = { formula: "SUMIF(" + rng("A") + "," + A + "," + rng("H") + ")", result: T(p.neis) };
+    row.getCell(7).value = { formula: 'IF(D' + r + '-F' + r + '<0,"−"&TEXT(F' + r + '-D' + r + ',"[h]:mm"),"+"&TEXT(D' + r + '-F' + r + ',"[h]:mm"))', result: diffText(p.ot, p.neis) };
+    for (var c = 1; c <= 7; c++) {
+      var cell = row.getCell(c); cell.border = B;
+      cell.alignment = { horizontal: c === 1 ? "left" : "center", vertical:"middle" };
+      if (c >= 4 && c <= 6) cell.numFmt = TF;
+      if (c === 2) cell.numFmt = '0"건"';
+      if (c === 3) cell.numFmt = '0"일"';
+      if (c === 5) cell.font = { bold:true, color:{ argb:"FF0B7A3B" } };
+    }
+  });
+  var tr = ws.getRow(sTot);
+  tr.getCell(1).value = "합계";
+  [["B", pc.tot.n], ["C", pc.tot.fp], ["D", T(pc.tot.ot)], ["E", T(pc.tot.net)], ["F", T(pc.tot.neis)]].forEach(function (x, k) {
+    tr.getCell(k + 2).value = { formula: "SUM(" + x[0] + s0 + ":" + x[0] + sEnd + ")", result: x[1] };
+  });
+  tr.getCell(7).value = { formula: 'IF(D' + sTot + '-F' + sTot + '<0,"−"&TEXT(F' + sTot + '-D' + sTot + ',"[h]:mm"),"+"&TEXT(D' + sTot + '-F' + sTot + ',"[h]:mm"))', result: diffText(pc.tot.ot, pc.tot.neis) };
+  for (var c2 = 1; c2 <= 7; c2++) {
+    var tc = tr.getCell(c2); tc.border = B; tc.font = { bold:true };
+    tc.fill = { type:"pattern", pattern:"solid", fgColor:{ argb:"FFDCEEFF" } };
+    tc.alignment = { horizontal: c2 === 1 ? "left" : "center", vertical:"middle" };
+    if (c2 >= 4 && c2 <= 6) tc.numFmt = TF;
+    if (c2 === 2) tc.numFmt = '0"건"';
+    if (c2 === 3) tc.numFmt = '0"일"';
+  }
+
+  /* 근거 */
+  ws.mergeCells(gHead - 1, 1, gHead - 1, 10);
+  ws.getCell(gHead - 1, 1).value = "[근거] 날짜별 — 위 합계는 이 표를 사람별로 더한 것입니다";
+  ws.getCell(gHead - 1, 1).font = { bold:true, size:12 };
+  ["성명", "일자", "요일", "신청시간", "지문(처음~마지막)", "지문 초과", "인정", "나이스 시간합", "나이스", "어떻게 나왔나"].forEach(function (h, i) {
+    var c = ws.getCell(gHead, i + 1); c.value = h; c.fill = HEAD; c.border = B;
+    c.font = { color:{ argb:"FFFFFFFF" }, bold:true, size:10 }; c.alignment = { horizontal:"center", vertical:"middle" };
+  });
+  rows.forEach(function (o, i) {
+    var x = o.d.x, r = g0 + i, row = ws.getRow(r), has = x.ot != null;
+    [o.p.name, x.date, x.wd + (x.hol ? "·휴" : ""), (x.aSt || "-") + "~" + (x.aEn || "-"),
+     x.fAll ? (x.dIn || "-") + (x.dOut ? "~" + x.dOut : "") : "-",
+     has ? T(o.d.ot) : null, has ? T(o.d.net) : null, T(o.d.neis),
+     x.empty ? "미입력" : "입력됨",
+     x.fState === "찾음" ? howText(x) : (x.why || "")].forEach(function (v, k) {
+      var c = row.getCell(k + 1); c.value = v; c.border = B;
+      c.alignment = { horizontal: k === 0 || k === 9 ? "left" : "center", vertical:"middle", wrapText: k === 9 };
+      if (k >= 5 && k <= 7) c.numFmt = TF;
+      if (k === 9) c.font = { size:10, color:{ argb:"FF4B5563" } };
+      if (k === 8 && x.empty) c.font = { bold:true, color:{ argb:"FFC0392B" } };
+    });
+    if (i > 0 && rows[i - 1].p !== o.p) for (var c3 = 1; c3 <= 10; c3++) row.getCell(c3).border = { top:{ style:"medium", color:{ argb:"FF6B7280" } }, left:thin, bottom:thin, right:thin };
+  });
+  ws.views = [{ state:"frozen", ySplit: 0 }];
+  ws.pageSetup = { paperSize:9, orientation:"landscape", fitToPage:true, fitToWidth:1, fitToHeight:0,
+                   margins:{ left:0.4, right:0.4, top:0.5, bottom:0.5, header:0.3, footer:0.3 } };
+  return ws;
+}
+
 function bindPerson() {
   Array.prototype.forEach.call(document.querySelectorAll("tr.pcRow"), function (tr) {
     tr.onclick = function () { var d = el("pcDet" + tr.getAttribute("data-i")); if (d) d.style.display = d.style.display === "none" ? "" : "none"; };
@@ -1680,6 +1775,7 @@ function cell(v, state, once) {
 function saveExcel(todo, none, skip, bad) {
   var wb = new ExcelJS.Workbook();
   var t = { style:"thin", color:{ argb:"FFCCCCCC" } };
+  personSheet(wb);   // 첫 시트: 사람별 초과근무 시간 (위 요약 · 아래 근거)
 
   function sheet(name, rows, memoOf, blue) {
     var ws = wb.addWorksheet(name, { views:[{ state:"frozen", ySplit:1 }] });
@@ -1737,44 +1833,6 @@ function saveExcel(todo, none, skip, bad) {
     sheet("안 넣어도 되는 건", skip, function (x) { return howText(x); }, false);
   if (bad && bad.length)
     sheet("입력 확인 필요", bad, function (x) { return x.chk.join(" · "); }, false);
-
-  /* 사람별 초과근무 (지문 기준) */
-  var pcx = personCalc(N1.rows), wp = wb.addWorksheet("사람별 초과근무(지문)", { views:[{ state:"frozen", ySplit:2 }] });
-  wp.getCell(1, 1).value = "초과근무를 신청한 건만 · 지문 초과 = 지문으로 본 초과시간(신청시간 안) · 인정 = 평일 1시간 공제, 휴일 그대로 · 나이스 시간합 = 확인목록의 실제초과 시간합(공제 전)";
-  wp.getCell(1, 1).font = { size: 10, color: { argb: "FF6B7280" } };
-  ["성명", "일자", "요일", "신청", "지문 처음~마지막", "지문 초과", "인정", "나이스 시간합", "어떻게 나왔나"].forEach(function (h, i) {
-    var c = wp.getCell(2, i + 1); c.value = h;
-    c.fill = { type:"pattern", pattern:"solid", fgColor:{ argb:"FF2E5C8A" } };
-    c.font = { color:{ argb:"FFFFFFFF" }, bold:true, size:10 };
-    c.alignment = { horizontal:"center", vertical:"middle" };
-    wp.getColumn(i + 1).width = [14, 12, 6, 13, 15, 10, 10, 12, 70][i];
-  });
-  var pr = 3;
-  pcx.list.forEach(function (p) {
-    p.days.slice().sort(function (a, b) { return a.x.date < b.x.date ? -1 : 1; }).forEach(function (d) {
-      var x = d.x;
-      [p.name, x.date, x.wd + (x.hol ? "·휴" : ""), (x.aSt || "-") + "~" + (x.aEn || "-"), (x.dIn || "-") + (x.dOut ? "~" + x.dOut : ""),
-       x.ot == null ? "" : hm(d.ot), x.ot == null ? "" : hm(d.net), x.empty ? "미입력" : hm(d.neis),
-       x.fState === "찾음" ? howText(x) : (x.why || "")].forEach(function (v, k) {
-        var c = wp.getCell(pr, k + 1); c.value = v === "" ? null : v;
-        c.border = { top:t, left:t, bottom:t, right:t };
-        c.alignment = { horizontal: k === 0 || k === 8 ? "left" : "center", vertical:"middle", wrapText: k === 8 };
-        if (k === 8) c.font = { size: 10, color: { argb: "FF6B7280" } };
-      });
-      pr++;
-    });
-    [p.name + " 합계", p.n + "건", "", "", "지문 있는 날 " + p.fp + "일", hm(p.ot), hm(p.net), hm(p.neis), ""].forEach(function (v, k) {
-      var c = wp.getCell(pr, k + 1); c.value = v === "" ? null : v;
-      c.font = { bold: true }; c.border = { top:t, left:t, bottom:t, right:t };
-      c.fill = { type:"pattern", pattern:"solid", fgColor:{ argb:"FFF3FAF4" } };
-      c.alignment = { horizontal: k === 0 ? "left" : "center", vertical:"middle" };
-    });
-    pr++;
-  });
-  ["전체 합계", pcx.tot.n + "건", "", "", "지문 있는 날 " + pcx.tot.fp + "일", hm(pcx.tot.ot), hm(pcx.tot.net), hm(pcx.tot.neis), ""].forEach(function (v, k) {
-    var c = wp.getCell(pr, k + 1); c.value = v === "" ? null : v; c.font = { bold: true };
-    c.fill = { type:"pattern", pattern:"solid", fgColor:{ argb:"FFDCEEFF" } }; c.border = { top:t, left:t, bottom:t, right:t };
-  });
 
   /* 특근매식비 (예상) */
   var m = mealCalc(N1.rows), wm = wb.addWorksheet("특근매식비(예상)", { views:[{ state:"frozen", ySplit:2 }] });

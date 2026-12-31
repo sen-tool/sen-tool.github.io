@@ -9,7 +9,7 @@
 |---|---|---|
 | 엑셀 취합기 (**점검 중 · 사용 중지**) | [tools/excel-merge.html](tools/excel-merge.html) | 학교에서 받은 엑셀들 (+ 빈 양식, 이미 취합해 둔 파일: 없어도 됨) → 양식 서식 그대로 취합 파일 |
 | 특근매식비 내역서 만들기 | [tools/overtime-meal.html](tools/overtime-meal.html) | 나이스 초과근무확인목록 → 제출용 내역서 4개 시트 |
-| 초과근무 미입력 찾기 | [tools/overtime-missing.html](tools/overtime-missing.html) | 나이스 목록 + 지문 기록 → 나이스에 넣을 시각 |
+| 초과근무 계산하기 | [tools/overtime-missing.html](tools/overtime-missing.html) | 나이스 목록 + 지문 기록 → 사람별 초과근무 시간·나이스에 넣을 시각 |
 | 관내출장여비 지급내역 만들기 | [tools/local-travel.html](tools/local-travel.html) | 대상목록 + 지난달 파일 → 일반여비·요약 + 근거자료 |
 | 공사대장 만들기 | [tools/contract-ledger.html](tools/contract-ledger.html) | 인증키·기관코드·기간 → 계약 21개 항목 엑셀 |
 | 고충민원 점검대장 만들기 | [tools/complaint-ledger.html](tools/complaint-ledger.html) | 국민신문고 민원처리대장 (점검대장 서식은 도구에 내장) → 서식 그대로 채운 분기 고충민원 점검대장 |
