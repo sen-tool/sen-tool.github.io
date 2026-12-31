@@ -426,7 +426,7 @@
     <a href="#" data-id=""><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>처음 화면</a>
     <div class="group">복무 · 급여</div>
     <a class="c-teal" href="#overtime-meal" data-id="overtime-meal"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3v8a3 3 0 0 0 6 0V3M7 3v18M17 3c-2 0-3 2-3 5s1 4 3 4v9"/></svg>특근매식비 내역서</a>
-    <a class="c-teal" href="#overtime-missing" data-id="overtime-missing"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>초과근무 미입력 찾기</a>
+    <a class="c-teal" href="#overtime-missing" data-id="overtime-missing"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>초과근무 계산하기</a>
     <div class="group">여비</div>
     <a class="c-purple" href="#local-travel" data-id="local-travel"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>관내출장여비 지급내역</a>
     <div class="group">자료 취합</div>
@@ -446,7 +446,7 @@
     <div class="group">소통</div>
     <a href="#feedback" data-id="feedback"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>의견·오류 보내기</a>
   </nav>
-  <div class="foot"><a href="#updates" id="ver" title="업데이트 소식 보기">v1.17.5 · 2026.12.31 14:02 수정</a></div>
+  <div class="foot"><a href="#updates" id="ver" title="업데이트 소식 보기">v1.18.0 · 2026.12.31 14:46 수정</a></div>
 </aside>
 
 <div class="main">
@@ -505,6 +505,13 @@
         <p class="lead">고친 내용을 버전별로 적어 둡니다.</p>
       </header>
       <div class="upd">
+        <div class="upd-item">
+          <div class="upd-v"><b>v1.18.0</b><span>2026.12.31 14:46</span></div>
+          <ul>
+            <li>「초과근무 미입력 찾기」 이름을 <b>「초과근무 계산하기」</b>로 바꿈 (주소는 그대로)</li>
+            <li>초과근무 계산하기: 엑셀 <b>첫 시트 「사람별 초과근무」</b> — 위는 사람별 신청 건수·지문 있는 날·지문 초과·인정(평일 1시간 공제)·나이스 시간합·차이, 아래는 날짜별 <b>근거</b>(신청시간·지문·미입력 여부·어떻게 나왔나). 위 합계는 아래 근거를 더하는 <b>엑셀 수식(SUMIF)</b>이라 눌러 보면 계산이 보임. 시간은 [h]:mm 형식이라 24시간이 넘어도 제대로 더해짐</li>
+          </ul>
+        </div>
         <div class="upd-item">
           <div class="upd-v"><b>v1.17.5</b><span>2026.12.31 14:02</span></div>
           <ul>
@@ -1301,8 +1308,8 @@
         </a>
         <a class="tile c-teal" href="#overtime-missing">
           <div class="top"><span class="ic"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><span class="cat">복무 · 급여</span></div>
-          <div class="t">초과근무 미입력 찾기</div>
-          <div class="d">나이스 목록 + 지문 기록 → 나이스에 넣을 시각</div>
+          <div class="t">초과근무 계산하기</div>
+          <div class="d">나이스 목록 + 지문 기록 → 사람별 초과근무 시간·넣을 시각</div>
           <div class="f"><span>인터넷 없이 됨</span><span class="go">열기 →</span></div>
         </a>
         <a class="tile c-purple" href="#local-travel">
@@ -1429,8 +1436,8 @@
         </div>
 
         <div class="tool c-teal" data-id="overtime-missing">
-          <h3><span class="dot"></span><a href="#overtime-missing">초과근무 미입력 찾기</a></h3>
-          <p class="desc">지문 기록과 대조해 나이스에 빠진 초과근무 시각을 찾습니다.</p>
+          <h3><span class="dot"></span><a href="#overtime-missing">초과근무 계산하기</a></h3>
+          <p class="desc">지문 기록으로 사람별 초과근무 시간을 계산하고, 나이스에 빠진 초과근무 시각을 찾습니다.</p>
           <p class="io"><span class="in">나이스 목록 + 지문 기록</span><span class="arrow">→</span><span class="out">나이스에 넣을 시각</span><span class="net">· 인터넷 불필요</span></p>
           <details class="preview" open>
             <summary>결과 예시</summary>
@@ -1697,12 +1704,12 @@
   });
 
   (function () {
-    var VERSION = '1.17.5';       // 도구를 고칠 때마다 올리면 예전 화면이 남지 않습니다
-    var UPDATED = '2026.12.31 14:02';  // 고친 날짜 (왼쪽 메뉴 아래에 버전과 함께 표시)
+    var VERSION = '1.18.0';       // 도구를 고칠 때마다 올리면 예전 화면이 남지 않습니다
+    var UPDATED = '2026.12.31 14:46';  // 고친 날짜 (왼쪽 메뉴 아래에 버전과 함께 표시)
     document.getElementById('ver').textContent = 'v' + VERSION + ' · ' + UPDATED + ' 수정';
     var TOOLS = {
       'overtime-meal':    '특근매식비 내역서 만들기',
-      'overtime-missing': '초과근무 미입력 찾기',
+      'overtime-missing': '초과근무 계산하기',
       'local-travel':     '관내출장여비 지급내역 만들기',
       'excel-merge':      '엑셀 취합기',
       'contract-ledger':  '공사대장 만들기',
