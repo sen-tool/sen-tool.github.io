@@ -960,6 +960,58 @@ function mealCalc(rows) {
   });
   return { list: list, tot: tot };
 }
+/* ===================== 사람별 초과근무 (지문 기준) =====================
+   확인목록에 신청한 건만, 지문으로 본 초과시간을 사람별로 모음.
+   인정시간 = 평일은 1시간 공제(0 아래로는 안 내려감), 휴일은 그대로 */
+function personCalc(rows) {
+  var P = {}, order = [];
+  rows.forEach(function (x) {
+    var nm = bareName(x.name) || "(성명없음)";
+    if (!P[nm]) { P[nm] = { name: nm, n: 0, fp: 0, ot: 0, net: 0, neis: 0, days: [] }; order.push(nm); }
+    var p = P[nm], ot = x.ot == null ? 0 : x.ot, net = x.hol ? ot : Math.max(0, ot - DEDUCT);
+    var neis = x.empty ? 0 : (toMin(x.rSum) || 0);
+    p.n++; if (x.fAll) p.fp++;
+    p.ot += ot; p.net += net; p.neis += neis;
+    p.days.push({ x: x, ot: ot, net: net, neis: neis });
+  });
+  var tot = { n: 0, fp: 0, ot: 0, net: 0, neis: 0 };
+  order.forEach(function (nm) { var p = P[nm]; ["n", "fp", "ot", "net", "neis"].forEach(function (k) { tot[k] += p[k]; }); });
+  return { list: order.map(function (nm) { return P[nm]; }), tot: tot };
+}
+function personCard(pc) {
+  function diff(a, b) { var d = a - b; return d === 0 ? '<span style="color:#9aa4b0">0</span>' : (d > 0 ? '+' : '−') + hm(Math.abs(d)); }
+  var h = '<div class="card"><h2 style="margin-top:0">사람별 초과근무 시간 (지문 기준) ' +
+          '<span style="font-weight:400;color:#6b7280;font-size:12px">초과근무를 신청한 건만 · 이름을 누르면 날짜별로 펼쳐집니다</span></h2>' +
+          '<div class="msg info" style="font-size:12.5px"><b>지문 초과</b> = 지문 기록으로 본 초과시간(평일은 근무 종료~마지막 지문, 휴일은 첫~마지막 지문, 신청시간 안). ' +
+          '<b>인정</b> = 평일은 1시간 공제, 휴일은 그대로. <b>나이스 시간합</b> = 지금 확인목록에 들어 있는 실제초과 시간합(공제 전). ' +
+          '<b>차이</b> = 지문 초과 − 나이스 시간합 (+면 지문이 더 많음 = 아직 덜 넣었거나 미입력).</div>' +
+          '<div class="scroll"><table class="lst"><thead><tr><th>성명</th><th>신청</th><th>지문 있는 날</th><th>지문 초과</th><th>인정<br><span style="font-weight:400;font-size:11px">(평일 1시간 공제)</span></th><th>나이스 시간합</th><th>차이</th></tr></thead><tbody>';
+  pc.list.forEach(function (p, i) {
+    h += '<tr class="pcRow" data-i="' + i + '" style="cursor:pointer"><td class="nm" style="text-decoration:underline dotted">' + esc(p.name) + '</td>' +
+         '<td>' + p.n + '건</td><td>' + p.fp + '일</td><td class="t"><b>' + hm(p.ot) + '</b></td><td class="t"><b style="color:#0b7a3b">' + hm(p.net) + '</b></td>' +
+         '<td class="t">' + hm(p.neis) + '</td><td class="t">' + diff(p.ot, p.neis) + '</td></tr>';
+    h += '<tr id="pcDet' + i + '" style="display:none"><td colspan="7" style="background:#fafbfc;padding:6px 10px"><table class="lst" style="margin:0"><thead><tr>' +
+         '<th>일자</th><th>요일</th><th>신청</th><th>지문 처음~마지막</th><th>지문 초과</th><th>인정</th><th>나이스 시간합</th><th>어떻게 나왔나</th></tr></thead><tbody>';
+    p.days.slice().sort(function (a, b) { return a.x.date < b.x.date ? -1 : 1; }).forEach(function (d) {
+      var x = d.x;
+      h += '<tr><td>' + x.date + '</td><td>' + x.wd + (x.hol ? ' ·휴' : '') + '</td><td class="t">' + esc((x.aSt || '-') + '~' + (x.aEn || '-')) + '</td>' +
+           '<td class="t fpt">' + esc((x.dIn || '-') + (x.dOut ? '~' + x.dOut : '')) + '</td>' +
+           '<td class="t">' + (x.ot == null ? '-' : hm(d.ot)) + '</td><td class="t">' + (x.ot == null ? '-' : hm(d.net)) + '</td>' +
+           '<td class="t">' + (x.empty ? '<span style="color:#c0392b">미입력</span>' : hm(d.neis)) + '</td>' +
+           '<td style="text-align:left;font-size:11.5px;white-space:normal;max-width:360px">' + esc(x.fState === "찾음" ? howText(x) : (x.why || "")) + '</td></tr>';
+    });
+    h += '</tbody></table></td></tr>';
+  });
+  h += '<tr class="sum"><td>합계</td><td>' + pc.tot.n + '건</td><td>' + pc.tot.fp + '일</td><td class="t"><b>' + hm(pc.tot.ot) + '</b></td>' +
+       '<td class="t"><b>' + hm(pc.tot.net) + '</b></td><td class="t">' + hm(pc.tot.neis) + '</td><td class="t">' + diff(pc.tot.ot, pc.tot.neis) + '</td></tr>';
+  return h + '</tbody></table></div></div>';
+}
+function bindPerson() {
+  Array.prototype.forEach.call(document.querySelectorAll("tr.pcRow"), function (tr) {
+    tr.onclick = function () { var d = el("pcDet" + tr.getAttribute("data-i")); if (d) d.style.display = d.style.display === "none" ? "" : "none"; };
+  });
+}
+
 function mealCard(m) {
   var pay = MEAL.pay, d2 = function (d) { return +d.slice(8, 10); };
   var h = '<div class="card"><h2 style="margin-top:0">특근매식비 (예상) ' +
@@ -1173,6 +1225,7 @@ function render() {
   var method = methodCard();
   var meal = mealCalc(N1.rows);
   extra = mealCard(meal) + extra;
+  var person = personCard(personCalc(N1.rows));   // 위쪽(계산 방법 앞)에 늘 보이게
 
   var h = '<div class="card">';
 
@@ -1221,8 +1274,8 @@ function render() {
     h += '<div class="msg ok"><b>입력할 건이 없습니다.</b> ' +
          (miss.length ? '미입력 ' + miss.length + '건은 모두 넣을 값을 찾지 못했습니다.'
                       : '모든 건에 실제 시간이 채워져 있습니다.') + '</div></div>';
-    out.innerHTML = h + method + extra + calCard() + (none.length ? noneCard(none) : "");
-    bindCal(); bindSort(); bindMeal();
+    out.innerHTML = h + person + method + extra + calCard() + (none.length ? noneCard(none) : "");
+    bindCal(); bindSort(); bindMeal(); bindPerson();
     return;
   }
 
@@ -1236,7 +1289,7 @@ function render() {
        '> 전체 목록도 함께 보기</label>';
   h += '</div>';
 
-  h += method;
+  h += person + method;
 
   /* --- 입력할 목록 --- */
   h += '<div class="card"><h2 style="margin-top:0">입력할 목록 ' +
@@ -1280,6 +1333,7 @@ function render() {
 
   bindSort();
   bindMeal();
+  bindPerson();
 
   if (el("all")) el("all").onchange = function () { ONLY = !this.checked; render(); };
   if (multi) return;
@@ -1683,6 +1737,44 @@ function saveExcel(todo, none, skip, bad) {
     sheet("안 넣어도 되는 건", skip, function (x) { return howText(x); }, false);
   if (bad && bad.length)
     sheet("입력 확인 필요", bad, function (x) { return x.chk.join(" · "); }, false);
+
+  /* 사람별 초과근무 (지문 기준) */
+  var pcx = personCalc(N1.rows), wp = wb.addWorksheet("사람별 초과근무(지문)", { views:[{ state:"frozen", ySplit:2 }] });
+  wp.getCell(1, 1).value = "초과근무를 신청한 건만 · 지문 초과 = 지문으로 본 초과시간(신청시간 안) · 인정 = 평일 1시간 공제, 휴일 그대로 · 나이스 시간합 = 확인목록의 실제초과 시간합(공제 전)";
+  wp.getCell(1, 1).font = { size: 10, color: { argb: "FF6B7280" } };
+  ["성명", "일자", "요일", "신청", "지문 처음~마지막", "지문 초과", "인정", "나이스 시간합", "어떻게 나왔나"].forEach(function (h, i) {
+    var c = wp.getCell(2, i + 1); c.value = h;
+    c.fill = { type:"pattern", pattern:"solid", fgColor:{ argb:"FF2E5C8A" } };
+    c.font = { color:{ argb:"FFFFFFFF" }, bold:true, size:10 };
+    c.alignment = { horizontal:"center", vertical:"middle" };
+    wp.getColumn(i + 1).width = [14, 12, 6, 13, 15, 10, 10, 12, 70][i];
+  });
+  var pr = 3;
+  pcx.list.forEach(function (p) {
+    p.days.slice().sort(function (a, b) { return a.x.date < b.x.date ? -1 : 1; }).forEach(function (d) {
+      var x = d.x;
+      [p.name, x.date, x.wd + (x.hol ? "·휴" : ""), (x.aSt || "-") + "~" + (x.aEn || "-"), (x.dIn || "-") + (x.dOut ? "~" + x.dOut : ""),
+       x.ot == null ? "" : hm(d.ot), x.ot == null ? "" : hm(d.net), x.empty ? "미입력" : hm(d.neis),
+       x.fState === "찾음" ? howText(x) : (x.why || "")].forEach(function (v, k) {
+        var c = wp.getCell(pr, k + 1); c.value = v === "" ? null : v;
+        c.border = { top:t, left:t, bottom:t, right:t };
+        c.alignment = { horizontal: k === 0 || k === 8 ? "left" : "center", vertical:"middle", wrapText: k === 8 };
+        if (k === 8) c.font = { size: 10, color: { argb: "FF6B7280" } };
+      });
+      pr++;
+    });
+    [p.name + " 합계", p.n + "건", "", "", "지문 있는 날 " + p.fp + "일", hm(p.ot), hm(p.net), hm(p.neis), ""].forEach(function (v, k) {
+      var c = wp.getCell(pr, k + 1); c.value = v === "" ? null : v;
+      c.font = { bold: true }; c.border = { top:t, left:t, bottom:t, right:t };
+      c.fill = { type:"pattern", pattern:"solid", fgColor:{ argb:"FFF3FAF4" } };
+      c.alignment = { horizontal: k === 0 ? "left" : "center", vertical:"middle" };
+    });
+    pr++;
+  });
+  ["전체 합계", pcx.tot.n + "건", "", "", "지문 있는 날 " + pcx.tot.fp + "일", hm(pcx.tot.ot), hm(pcx.tot.net), hm(pcx.tot.neis), ""].forEach(function (v, k) {
+    var c = wp.getCell(pr, k + 1); c.value = v === "" ? null : v; c.font = { bold: true };
+    c.fill = { type:"pattern", pattern:"solid", fgColor:{ argb:"FFDCEEFF" } }; c.border = { top:t, left:t, bottom:t, right:t };
+  });
 
   /* 특근매식비 (예상) */
   var m = mealCalc(N1.rows), wm = wb.addWorksheet("특근매식비(예상)", { views:[{ state:"frozen", ySplit:2 }] });
